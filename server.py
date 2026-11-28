@@ -16,6 +16,7 @@ import secrets
 import shutil
 import sys
 import tempfile
+import time
 import threading
 import traceback
 import urllib.parse
@@ -1421,12 +1422,42 @@ def sig_dir():
     return p
 
 
+def _sig_meta_path(sid):
+    return os.path.join(sig_dir(), os.path.basename(sid) + ".json")
+
+
+def _sig_meta(sid):
+    try:
+        with open(_sig_meta_path(sid), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def _sig_write(sid, **kw):
+    m = _sig_meta(sid)
+    m.update(kw)
+    with open(_sig_meta_path(sid), "w", encoding="utf-8") as f:
+        json.dump(m, f)
+
+
+def _sig_set_name(sid, name):
+    _sig_write(sid, name=(name or "").strip()[:60])
+
+
 def op_sigimgs(req):
     out = []
-    for f in sorted(os.listdir(sig_dir())):
-        if f.endswith(".png"):
-            with open(os.path.join(sig_dir(), f), "rb") as fh:
-                out.append({"id": f[:-4], "png": base64.b64encode(fh.read()).decode()})
+    for f in os.listdir(sig_dir()):
+        if not f.endswith(".png"):
+            continue
+        sid = f[:-4]
+        m = _sig_meta(sid)
+        if "created" not in m:  # firmas anteriores a los nombres: se fija su orden una vez
+            m["created"] = os.path.getmtime(os.path.join(sig_dir(), f))
+            _sig_write(sid, created=m["created"])
+        with open(os.path.join(sig_dir(), f), "rb") as fh:
+            out.append({"id": sid, "png": base64.b64encode(fh.read()).decode(), "name": m.get("name", ""), "created": m["created"]})
+    out.sort(key=lambda x: x["created"])  # «Firma 1, 2…» no cambia al editar una firma
     return {"items": out}
 
 
@@ -1442,6 +1473,27 @@ def op_sigimg_save(req):
         img.putdata(px)
     sid = secrets.token_hex(6)
     img.save(os.path.join(sig_dir(), sid + ".png"))
+    _sig_write(sid, name=(req.get("name") or "").strip()[:60], created=time.time())
+    return {"id": sid}
+
+
+def op_sigimg_update(req):
+    """Cambia el nombre de una firma guardada y/o su imagen (la imagen se recorta y, si se pide, pierde el fondo blanco)."""
+    sid = os.path.basename(req["id"])
+    path = os.path.join(sig_dir(), sid + ".png")
+    if not os.path.exists(path):
+        raise ValueError("La firma ya no existe.")
+    if "name" in req:
+        _sig_set_name(sid, req["name"])
+    if req.get("png"):
+        img = Image.open(io.BytesIO(base64.b64decode(req["png"]))).convert("RGBA")
+        bbox = img.getbbox()
+        if not bbox:
+            raise ValueError("La firma está vacía.")
+        img = img.crop(bbox)
+        if req.get("remove_white"):
+            img.putdata([(r, g, b, 0 if r > 225 and g > 225 and b > 225 else a) for r, g, b, a in img.getdata()])
+        img.save(path)
     return {"id": sid}
 
 
@@ -1449,6 +1501,10 @@ def op_sigimg_delete(req):
     path = os.path.join(sig_dir(), os.path.basename(req["id"]) + ".png")
     if os.path.exists(path):
         os.remove(path)
+    try:
+        os.remove(_sig_meta_path(req["id"]))
+    except OSError:
+        pass
     return {}
 
 
@@ -1460,6 +1516,75 @@ def sigimg_bytes(sid):
 def op_place_sigimg(req):
     req = dict(req, data=base64.b64encode(sigimg_bytes(req["sig"])).decode())
     return op_edit(req, "insert_image")
+
+
+def cert_dir():
+    p = os.path.join(core.config_dir(), "certificados")
+    os.makedirs(p, exist_ok=True)
+    return p
+
+
+def _cert_meta(cid):
+    cid = os.path.basename(cid)
+    try:
+        with open(os.path.join(cert_dir(), cid + ".json"), encoding="utf-8") as f:
+            m = json.load(f)
+    except (OSError, ValueError):
+        return None
+    m["id"] = cid
+    return m
+
+
+def op_certs_list(req):
+    items = [m for f in os.listdir(cert_dir()) if f.endswith(".json") and (m := _cert_meta(f[:-5]))]
+    return {"items": sorted(items, key=lambda m: m.get("added", 0))}
+
+
+def op_certs_add(req):
+    """Guarda un certificado (.p12/.pfx) para poder elegirlo sin buscar el archivo cada vez. La contraseña NO se guarda."""
+    data = base64.b64decode(req["p12"])
+    info = signing.cert_info(data, req.get("password", ""))  # falla si la contraseña no es la del archivo
+    subject = re.split(r", [A-Z][A-Za-z ]+:", info["subject"].replace("Common Name:", "", 1).strip())[0].strip()  # solo el nombre (sin país, serie…)
+    cid = secrets.token_hex(6)
+    path = os.path.join(cert_dir(), cid + ".p12")
+    with open(path, "wb") as f:
+        f.write(data)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+    meta = {"name": (req.get("name") or subject or "Certificado").strip()[:80], "subject": subject, "issuer": info["issuer"],
+            "valid_to": info["valid_to"], "added": time.time()}
+    with open(os.path.join(cert_dir(), cid + ".json"), "w", encoding="utf-8") as f:
+        json.dump(meta, f)
+    return dict(meta, id=cid)
+
+
+def op_certs_get(req):
+    cid = os.path.basename(req["id"])
+    with open(os.path.join(cert_dir(), cid + ".p12"), "rb") as f:
+        return {"p12": base64.b64encode(f.read()).decode(), **(_cert_meta(cid) or {})}
+
+
+def op_certs_rename(req):
+    m = _cert_meta(req["id"])
+    if not m:
+        raise ValueError("El certificado ya no está guardado.")
+    m["name"] = (req.get("name") or "").strip()[:80] or m.get("subject") or "Certificado"
+    m.pop("id", None)
+    with open(os.path.join(cert_dir(), os.path.basename(req["id"]) + ".json"), "w", encoding="utf-8") as f:
+        json.dump(m, f)
+    return {}
+
+
+def op_certs_delete(req):
+    cid = os.path.basename(req["id"])
+    for ext in (".p12", ".json"):
+        try:
+            os.remove(os.path.join(cert_dir(), cid + ext))
+        except OSError:
+            pass
+    return {}
 
 
 def op_certinfo(req):
@@ -1831,7 +1956,7 @@ OPS = {
     "pages/save": op_pages_save, "encrypt": op_encrypt, "decrypt": op_decrypt,
     "compress": op_compress, "totxt": op_totxt, "toimages": op_toimages, "topdf": op_topdf, "sanitize": op_sanitize, "merge": op_merge, "merge_pages": op_merge_pages,
     "edit/state": op_edit_state, "recovery/list": op_recovery_list, "wmark/layer": op_wmark_layer, "recovery/open": op_recovery_open, "recovery/discard": op_recovery_discard, "recovery/clear": op_recovery_clear, "autosave/settings": op_autosave_settings, "comments": op_comments, "edit/words": op_edit_words, "edit/copy_object": op_copy_object, "fonts": op_fonts, "outline": op_outline, "edit/undo": op_undo, "edit/redo": op_redo, "edit/export": op_edit_export,
-    "sigimgs": op_sigimgs, "sigimg/save": op_sigimg_save, "sigimg/delete": op_sigimg_delete,
+    "sigimgs": op_sigimgs, "sigimg/save": op_sigimg_save, "sigimg/update": op_sigimg_update, "certs/list": op_certs_list, "certs/add": op_certs_add, "certs/get": op_certs_get, "certs/rename": op_certs_rename, "certs/delete": op_certs_delete, "sigimg/delete": op_sigimg_delete,
     "sigimg/place": op_place_sigimg, "sigimg/margin": op_sign_margin, "edit/copy": op_copy, "edit/wand": op_wand, "edit/wand_lupa": op_wand_lupa, "edit/wand_png": op_wand_png, "edit/wand_signature": op_wand_signature, "edit/copy_spans": op_copy_spans, "certinfo": op_certinfo, "sign": op_sign, "sign/test": op_sign_test, "sign/batch": op_sign_batch,
     "track/add": op_track_add, "track/check": op_track_check, "track/list": op_track_list, "track/delete": op_track_delete,
     "p11/modules": op_p11_modules, "p11/list": op_p11_list, "p11/login": op_p11_login, "verify": op_verify, "external/open": op_external_open, "external/open_file": op_external_open_file, "update/progress": op_update_progress, "update/auto": op_update_auto, "unlock": op_unlock,

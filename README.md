@@ -241,6 +241,8 @@ Cada módulo se puede trabajar por separado. El servidor expone cada función co
 
 - `v1.55`: firma con DNIe: tarjetas que solo ofrecen RSA_PKCS (sin hash interno) se firman con el DigestInfo calculado fuera (`signing._RawRsaSigner`); arregla «MechanismInvalid».
 
+- `v1.56`: firmas manuscritas con nombre y edición (`sigimg/update`, «Mis firmas»); certificados .p12 guardados (`certs/*`, carpeta `certificados/`), varios por equipo, sin guardar contraseñas.
+
 ## Publicar una versión nueva
 1. Cambia `VERSION` en `core.py` (por ejemplo `1.18`).
 2. Crea la etiqueta igual y súbela: `git tag v1.18 && git push origin main --tags`.

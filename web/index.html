@@ -274,9 +274,12 @@
           <button data-src="card">DNIe / tarjeta</button>
         </div>
         <div data-pane="file">
-          <button data-act="cert" class="wide">Elegir certificado (.p12 / .pfx)…</button>
+          <label>Mis certificados <select data-k="certsel"><option value="">Aún no hay certificados guardados</option></select></label>
+          <div class="row"><button data-act="certadd">Añadir certificado…</button><button data-act="certren" disabled>Renombrar</button><button data-act="certdel" disabled>Quitar</button></div>
           <div class="cert-name muted">Ninguno</div>
+          <small>Puedes guardar varios (el tuyo y el de otra persona) y elegir con cuál firmar. La contraseña no se guarda.</small>
           <label>Contraseña del certificado <input type="password" data-k="password"></label>
+          <label class="inline"><input type="checkbox" data-k="remember"> Recordar la contraseña hasta cerrar DocGuard</label>
           <button data-act="certinfo">Comprobar certificado</button>
           <div class="cert-info"></div>
           <details><summary>¿Cómo consigo el archivo de mi certificado FNMT?</summary>
@@ -316,7 +319,7 @@
         <label class="inline"><input type="checkbox" data-k="margin"> En un margen añadido abajo (fuera del contenido)</label>
         <small>Añade una franja en blanco debajo de la página que estás viendo y pone ahí una firma pequeña, sin tapar nada. Solo si el documento aún no tiene firmas.</small>
         <label>Imagen de firma manuscrita (opcional)<select data-k="sig"><option value="">Sin imagen</option></select></label>
-        <button data-act="newsig">Nueva firma manuscrita…</button>
+        <div class="row"><button data-act="newsig">Nueva firma manuscrita…</button><button data-act="managesigs" title="Ponerles nombre, editar la imagen o borrarlas">Mis firmas…</button></div>
         <h3>Datos</h3>
         <label>Motivo <input data-k="reason" placeholder="Conforme"></label>
         <label>Lugar <input data-k="location" placeholder="Madrid"></label>

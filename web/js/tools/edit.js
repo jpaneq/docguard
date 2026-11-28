@@ -659,11 +659,12 @@ const Edit = {
     if (t === 'sign') {
       const g = h('div', { class: 'sig-gallery inline' });
       for (const it of Sigs.items) {
-        g.append(h('div', { class: 'sig-item' + (it.id === this.sig ? ' sel' : ''), title: 'Usar esta firma', onclick: () => { this.sig = it.id; this.renderBar(); } },
-          h('img', { src: Sigs.src(it) })));
+        g.append(h('div', { class: 'sig-item' + (it.id === this.sig ? ' sel' : ''), title: `Usar «${Sigs.label(it)}»`, onclick: () => { this.sig = it.id; this.renderBar(); } },
+          h('img', { src: Sigs.src(it) }), h('span', { class: 'sig-nm' }, Sigs.label(it))));
       }
       add(label('Firma'), g, ibtn('plus', 'Nueva firma', async () => { const id = await Sigs.create(); if (id) { this.sig = id; this.renderBar(); } }),
         h('span', { class: 'sep' }), h('button', { onclick: () => this.marginDialog() }, icon('margin'), ' Al margen (todas las páginas)…'),
+        h('button', { title: 'Nombres, edición y borrado de tus firmas', onclick: () => Sigs.manage() }, 'Mis firmas…'),
         this.sig ? ibtn('trash', 'Borrar la firma guardada', async () => {
           if (await confirmBox('Borrar firma', '¿Borrar esta firma guardada?', 'Borrar')) { await api('sigimg/delete', { id: this.sig }); this.sig = null; Sigs.load(); }
         }) : null);

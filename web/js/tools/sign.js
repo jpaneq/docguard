@@ -18,9 +18,15 @@ const Sign = {
     const k = n => $(`[data-k=${n}]`, this.root);
     this.k = k;
     act('open', async () => { for (const f of await pickFiles(ACCEPT_PDF, true)) await this.openFile(f); });
-    act('cert', () => this.pickCert());
     act('certinfo', () => this.certInfo());
     act('newsig', async () => { const id = await Sigs.create(); if (id) this.fillSigs(id); });
+    act('managesigs', () => Sigs.manage());
+    act('certadd', () => this.addCert());
+    act('certren', () => this.renameCert());
+    act('certdel', () => this.deleteCert());
+    k('certsel').onchange = () => this.selectCert(k('certsel').value);
+    k('remember').onchange = () => { if (!k('remember').checked) this.pwCache = {}; };
+    this.pwCache = {}; this.loadCerts();
     act('sign', () => this.sign('save'));
     act('signnext', () => this.sign('next'));
     act('signmail', () => this.sign('mail'));
@@ -62,16 +68,86 @@ const Sign = {
     if (src === 'card' && !this.modulesLoaded) this._modules = this.loadModules();
     document.dispatchEvent(new Event('signer-changed'));
   },
-  async pickCert() {
-    const [f] = await pickFiles('');
-    if (!f) return false;
-    this.p12 = await fileToB64(f);
-    this.certName = f.name;
-    this.certSubject = '';
-    $('.cert-name', this.root).textContent = f.name;
+  /* ---- Certificados guardados: varias personas (p. ej. tú y tu pareja) en el mismo equipo ---- */
+  async loadCerts(select) {
+    try { this.certs = (await api('certs/list')).items; } catch (e) { this.certs = []; }
+    const sel = this.k('certsel');
+    const cur = select ?? this.certId ?? sel.value;
+    sel.replaceChildren(h('option', { value: '' }, this.certs.length ? 'Elige un certificado…' : 'Aún no hay certificados guardados'),
+      ...this.certs.map(c => h('option', { value: c.id }, `${c.name} (hasta ${c.valid_to})`)));
+    sel.value = this.certs.some(c => c.id === cur) ? cur : '';
+    for (const b of ['certren', 'certdel']) $(`[data-act=${b}]`, this.root).disabled = !sel.value;
+  },
+  async selectCert(id) {
+    const c = this.certs.find(x => x.id === id);
+    if (!c) {
+      this.p12 = null; this.certId = null; this.certName = this.certSubject = '';
+      $('.cert-name', this.root).textContent = 'Ninguno';
+    } else {
+      const r = await run('Cargando…', () => api('certs/get', { id }));
+      if (!r) return;
+      this.p12 = r.p12; this.certId = id; this.certName = c.name; this.certSubject = c.subject || c.name;
+      $('.cert-name', this.root).textContent = `${c.name} · emitido por ${(c.issuer || '').replace(/^.*Common Name:\s*/, '').split(',')[0]} · hasta ${c.valid_to}`;
+      this.k('password').value = this.pwCache[id] || '';
+    }
+    for (const b of ['certren', 'certdel']) $(`[data-act=${b}]`, this.root).disabled = !c;
     $('.cert-info', this.root).innerHTML = '';
     document.dispatchEvent(new Event('signer-changed'));
-    return true;
+  },
+  /** Añade un certificado (.p12/.pfx) a la lista: se pide su contraseña una vez para comprobarlo y ponerle nombre. */
+  async addCert() {
+    const [f] = await pickFiles('');
+    if (!f) return null;
+    const p12 = await fileToB64(f);
+    const pw = await ask('Contraseña del certificado', `Contraseña de ${f.name} (solo se usa para comprobarlo; no se guarda)`, '', { password: true });
+    if (pw === null) return null;
+    let info;
+    try { info = await run('Comprobando…', () => api('certinfo', { p12, password: pw })); } catch (e) { return null; }
+    if (!info) return null;
+    const subject = info.subject.replace(/^Common Name:\s*/, '').split(/, [A-Z][A-Za-z ]+:/)[0];
+    const name = await ask('Nombre del certificado', 'Para reconocerlo (por ejemplo «Jairo» o «María (FNMT)»)', subject);
+    if (name === null) return null;
+    const r = await run('Guardando…', () => api('certs/add', { p12, password: pw, name: name.trim() || subject }));
+    if (!r) return null;
+    if (this.k('remember').checked) this.pwCache[r.id] = pw;
+    await this.loadCerts(r.id);
+    await this.selectCert(r.id);
+    toast(`Certificado «${r.name}» guardado. Puedes añadir más (el de tu pareja, por ejemplo).`, 'ok', [], 5000);
+    return r.id;
+  },
+  async renameCert() {
+    const c = this.certs.find(x => x.id === this.k('certsel').value);
+    if (!c) return;
+    const name = await ask('Renombrar certificado', 'Nombre', c.name);
+    if (name === null) return;
+    await api('certs/rename', { id: c.id, name: name.trim() });
+    await this.loadCerts(c.id);
+    await this.selectCert(c.id);
+  },
+  async deleteCert() {
+    const c = this.certs.find(x => x.id === this.k('certsel').value);
+    if (!c || !(await confirmBox('Quitar certificado', `¿Quitar «${c.name}» de la lista? No se borra el archivo original; solo la copia que guarda DocGuard.`, 'Quitar'))) return;
+    await api('certs/delete', { id: c.id });
+    delete this.pwCache[c.id];
+    this.certId = null;
+    await this.loadCerts('');
+    await this.selectCert('');
+  },
+  /** Elegir con qué certificado firmar (también desde otras herramientas): lista guardada o añadir uno nuevo. */
+  async pickCert() {
+    await this.loadCerts();
+    if (!this.certs.length) return !!(await this.addCert());
+    return new Promise(resolve => {
+      let chosen = this.certId || this.certs[0].id;
+      const list = h('div', { class: 'cert-pick' }, this.certs.map(c => h('label', { class: 'cert-opt' },
+        h('input', { type: 'radio', name: 'cp', checked: c.id === chosen, onchange: () => { chosen = c.id; } }),
+        h('div', {}, h('b', {}, c.name), h('small', { class: 'muted' }, `${c.subject || ''} · hasta ${c.valid_to}`)))));
+      modal({
+        title: 'Elegir certificado', body: h('div', {}, list, h('button', { onclick: async () => { const id = await this.addCert(); if (id) { document.querySelector('.modal-bg')?.remove(); resolve(true); } } }, '＋ Añadir otro certificado…')),
+        onclose: () => resolve(false),
+        actions: [{ label: 'Cancelar', fn: () => resolve(false) }, { label: 'Usar este', primary: true, fn: async () => { await this.loadCerts(chosen); await this.selectCert(chosen); resolve(true); } }],
+      });
+    });
   },
   /** Detecta el DNIe (o tarjeta) desde otra herramienta. */
   async useCard() {
@@ -96,8 +172,10 @@ const Sign = {
       return { source: 'card', module: this.module(), token, serial, cert_id: id, pin };
     }
     if (!this.p12 && !(await this.pickCert())) return null;
-    const pw = await ask('Contraseña del certificado', `Contraseña de ${this.certName || 'tu certificado'} (no se guarda)`, '', { password: true });
+    const cached = this.certId && this.pwCache[this.certId];
+    const pw = cached || await ask('Contraseña del certificado', `Contraseña de ${this.certName || 'tu certificado'} (no se guarda)`, '', { password: true });
     if (pw === null) return null;
+    if (this.certId && this.k('remember').checked) this.pwCache[this.certId] = pw;
     return { source: 'file', p12: this.p12, password: pw };
   },
   /** Firma por lotes: varios PDF con el PIN o la contraseña una sola vez. */
@@ -260,7 +338,7 @@ const Sign = {
     const s = this.k('sig');
     const cur = select ?? s.value;
     s.innerHTML = '';
-    s.append(h('option', { value: '' }, 'Sin imagen'), ...Sigs.items.map((it, i) => h('option', { value: it.id }, `Firma ${i + 1}`)));
+    s.append(h('option', { value: '' }, 'Sin imagen'), ...Sigs.items.map(it => h('option', { value: it.id }, Sigs.label(it))));
     s.value = Sigs.items.some(i => i.id === cur) ? cur : '';
   },
   async openFile(f) { const info = await run('Abriendo…', () => uploadFile(f)); if (info) this.loadInfo(info); },
@@ -424,6 +502,7 @@ const Sign = {
     } else {
       if (!this.p12) return toast('Elige el certificado (.p12 / .pfx).', 'err');
       cred = { source: 'file', p12: this.p12, password: this.k('password').value };
+      if (this.certId && this.k('remember').checked) this.pwCache[this.certId] = cred.password;
     }
     const margin = this.k('margin').checked;  // tiene prioridad sobre un recuadro preparado (queda libre para su firmante)
     const visible = this.k('visible').checked && !margin;

@@ -50,7 +50,17 @@ class FileList {
       this.el.append(row);
     });
     this.el.append(h('div', { class: 'hint' }, this.hint + ' ',
-      h('button', { onclick: async () => this.add(await pickFiles(this.accept, this.multiple)) }, this.multiple ? 'Añadir archivos…' : 'Elegir archivo…')));
+      h('button', { onclick: async () => this.add(await pickFiles(this.accept, this.multiple)) }, this.multiple ? 'Añadir archivos…' : 'Elegir archivo…'),
+      this.multiple && this.items.length > 1 ? h('button', { class: 'link', title: 'Quitar todos los archivos de la lista', onclick: () => this.reset() }, 'Vaciar lista') : null));
+  }
+  /** Vacía la lista. Los documentos que no se usan en otro sitio (pestañas, documento actual) se cierran en el servidor. */
+  reset() {
+    const keep = new Set([...(typeof Tabs !== 'undefined' ? Tabs.list.map(t => t.id) : []), typeof CURRENT !== 'undefined' ? CURRENT?.id : null]);
+    for (const it of this.items) if (!keep.has(it.id)) api('close', { id: it.id }).catch(() => {});
+    this.items = []; this.cur = 0;
+    this.render();
+    this.onchange?.(this.items);
+    this.onselect?.(null);
   }
   move(i, j) {
     if (j < 0 || j >= this.items.length || i === j) return;

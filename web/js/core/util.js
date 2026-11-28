@@ -197,6 +197,10 @@ document.addEventListener('keydown', e => {
   printDoc((tool === 'tool-library' && reading) || (tool === 'tool-edit' && Edit.info) || CURRENT);
 });
 
+/** Herramientas donde ya se guardó un resultado: la próxima vez que se entre en ellas empiezan de cero. */
+const DONE_TOOLS = new Set();
+const markDone = () => { const t = $('.tool.active')?.id?.replace('tool-', ''); if (t) DONE_TOOLS.add(t); };
+
 async function saveResult(res, notes = [], actions = []) {
   if (!res || !res.rid) {
     if (res?.errors?.length) toast('Errores:\n' + res.errors.join('\n'), 'err');
@@ -216,6 +220,7 @@ async function saveResult(res, notes = [], actions = []) {
     toast(`Guardado: ${names.slice(0, 3).join(', ')}${names.length > 3 ? '…' : ''}${extra ? ' · ' + extra : ''}`, 'ok',
       [{ label: 'Mostrar', fn: () => window.pywebview.api.reveal(paths[0]) }, ...actions.map(a => ({ label: a.label, fn: () => a.fn(paths) })), ...cont],
       9000);
+    markDone();
     return paths;
   }
   const a = h('a', { href: `/api/result?rid=${res.rid}&t=${TOKEN}`, download: res.files.length === 1 ? res.files[0].name : 'docguard.zip' });
@@ -224,6 +229,7 @@ async function saveResult(res, notes = [], actions = []) {
   a.remove();
   toast(`Descargado${res.files.length > 1 ? ` (${res.files.length} archivos en un .zip)` : ''}${extra ? ' · ' + extra : ''}`, 'ok',
     [...actions.map(x => ({ label: x.label, fn: () => x.fn(null) })), ...cont], 9000);
+  markDone();
   return true;
 }
 

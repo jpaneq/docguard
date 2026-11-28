@@ -138,8 +138,17 @@ const Merge = {
     const pages = this.currentPages();
     if (!pages.length) return toast('Añade algún documento.', 'err');
     if (!this.pages && this.files.items.length < 2) return toast('Añade al menos dos documentos (o reordena páginas en «Ver páginas»).', 'err');
-    saveResult(await run('Uniendo…', () => this.pages
+    const res = await run('Uniendo…', () => this.pages
       ? api('merge_pages', { items: pages.map(p => [p.id, p.idx, p.rot]) })
-      : api('merge', { ids: this.files.ids })));
+      : api('merge', { ids: this.files.ids }));
+    const saved = await saveResult(res);
+    // Ya está unido y guardado: la lista se vacía para poder unir otros sin quitar los anteriores uno a uno.
+    // (Si no se llegó a guardar, se conserva para volver a intentarlo.)
+    if (res?.rid && saved !== null) {
+      this.pages = null;
+      this.files.reset();
+      this.render();
+      toast('Lista vaciada: ya puedes unir otros documentos.', '', [], 3500);
+    }
   },
 };

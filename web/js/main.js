@@ -38,7 +38,22 @@ function runToolAction(name) {
   setTimeout(() => (name === 'wm_add' ? Edit.watermarkPanel() : Edit.removeWatermarks()), 200);
 }
 
+/** Deja una herramienta limpia (sin la lista o las marcas del trabajo anterior) tras haber guardado un resultado. */
+function resetTool(name) {
+  const t = TOOLS[name];
+  if (!t) return;
+  try {
+    if (name === 'merge') { t.pages = null; t.files.reset(); t.render(); }
+    else if (['convert', 'sanitize', 'protect', 'watermark'].includes(name)) { t.files.reset(); if (name === 'watermark') t.n = 0; }
+    else if (['redact', 'sign', 'pages'].includes(name)) {
+      t.info = null;  // syncTool lo vuelve a cargar limpio con el documento actual
+      if (!CURRENT && Tabs.tools.includes(name)) Tabs.empty(t);
+    } else if (name === 'scanner') { t.items = []; t.render?.(); }
+  } catch (e) { /* un reinicio fallido no debe impedir entrar en la herramienta */ }
+}
+
 function showTool(name) {
+  if (DONE_TOOLS.has(name) && Shell.view !== name) { DONE_TOOLS.delete(name); resetTool(name); }
   if (TOOL_META[name]?.action) return runToolAction(name);
   syncTool(name);
   $$('.nav button').forEach(b => b.classList.toggle('active', b.dataset.tool === name));

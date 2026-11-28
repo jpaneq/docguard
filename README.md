@@ -245,6 +245,8 @@ Cada módulo se puede trabajar por separado. El servidor expone cada función co
 
 - `v1.57`: contraseñas/PIN guardados con huella o Windows Hello (`secure.py`: keyring + LocalAuthentication / UserConsentVerifier; opcional, por certificado o tarjeta); versión visible en la barra superior.
 
+- `v1.58`: firmar con certificados del Llavero de macOS y del almacén de Windows sin exportarlos (`oskeys.py`: Security.framework / PowerShell+.NET; `signing.os_signer`).
+
 ## Publicar una versión nueva
 1. Cambia `VERSION` en `core.py` (por ejemplo `1.18`).
 2. Crea la etiqueta igual y súbela: `git tag v1.18 && git push origin main --tags`.

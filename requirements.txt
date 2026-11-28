@@ -12,3 +12,4 @@ requests>=2.31
 python-docx>=1.1
 keyring>=24
 pyobjc-framework-LocalAuthentication>=9; sys_platform == "darwin"
+pyobjc-framework-Security>=9; sys_platform == "darwin"

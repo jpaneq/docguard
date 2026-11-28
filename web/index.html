@@ -104,8 +104,9 @@
           <label class="inline"><input type="checkbox" data-k="q_sign"> Firmar digitalmente la copia</label>
           <div class="qsign" data-role="qsign" hidden>
             <small>Prueba que la copia es tuya y cómo la entregaste: cualquier cambio la invalida. Otras personas pueden firmar después sin invalidarla.</small>
-            <div class="seg"><button data-qsrc="file" class="on">Certificado (FNMT…)</button><button data-qsrc="card">DNIe</button></div>
+            <div class="seg"><button data-qsrc="file" class="on">Certificado (FNMT…)</button><button data-qsrc="card">DNIe</button><button data-qsrc="os" data-role="qossrc" hidden>Del equipo</button></div>
             <div data-qpane="file"><div class="row"><button data-act="qcert">Elegir certificado…</button><span class="q-cert muted">Ninguno</span></div></div>
+            <div data-qpane="os" hidden><div class="row"><button data-act="qos">Elegir certificado del equipo…</button><span class="q-os muted">Ninguno</span></div></div>
             <div data-qpane="card" hidden>
               <div class="card-status off"><span class="dot"></span><span class="txt">Sin tarjeta</span></div>
               <button data-act="qcard">Detectar DNIe</button>
@@ -127,6 +128,7 @@
                 <option value="">Sin sello (hora del equipo)</option>
               </select></label>
             <label class="inline"><input type="checkbox" data-k="q_ltv" checked> Validación a largo plazo</label>
+            <small class="muted">Con esto la firma es «LT» (PAdES-LTV): VALIDe y Adobe la dan por válida, pero AutoFirma muestra «validación incompleta» porque no sabe comprobar la validación a largo plazo. Si necesitas que AutoFirma la dé por buena, desmárcalo: queda con sello de tiempo.</small>
             <label class="inline"><input type="checkbox" data-k="q_ack"> Pedir acuse de recibo firmado al destinatario (en la franja)</label>
             <small>El PIN o la contraseña se piden al guardar y no se guardan. El sello de tiempo y la validación necesitan internet (solo se envía la huella del documento); si fallan, se firma igualmente y se avisa.</small>
           </div>
@@ -272,6 +274,7 @@
         <div class="seg" data-role="source">
           <button data-src="file" class="on">Archivo (FNMT…)</button>
           <button data-src="card">DNIe / tarjeta</button>
+          <button data-src="os" data-role="ossrc" hidden>Del equipo</button>
         </div>
         <div data-pane="file">
           <label>Mis certificados <select data-k="certsel"><option value="">Aún no hay certificados guardados</option></select></label>
@@ -293,6 +296,12 @@
               <li><b>Firefox:</b> Ajustes → Privacidad y seguridad → Ver certificados → Sus certificados → Hacer copia… (.p12).</li>
               <li>Guarda ese archivo en un lugar seguro: con él y su contraseña se puede firmar en tu nombre.</li>
             </ul></details>
+        </div>
+        <div data-pane="os" hidden>
+          <button data-act="oslist" class="wide">Buscar certificados del equipo</button>
+          <label>Certificado <select data-k="oscert"><option value="">Pulsa «Buscar certificados del equipo»</option></select></label>
+          <div class="os-info muted"></div>
+          <small>Firma con el certificado ya instalado en <span data-role="osstore">el sistema</span>, sin exportarlo y sin escribir su contraseña aquí: el sistema te pedirá el permiso, la contraseña o el PIN al firmar. La clave privada no sale de él.</small>
         </div>
         <div data-pane="card" hidden>
           <div class="card-status off" data-role="cardstatus"><span class="dot"></span><span class="txt">Sin tarjeta</span></div>
@@ -339,6 +348,7 @@
             <option value="custom">Otro servidor…</option></select></label>
         <input data-k="tsa_custom" placeholder="https://…" hidden>
         <label class="inline"><input type="checkbox" data-k="ltv"> Validación a largo plazo</label>
+        <small class="muted">Con esto la firma es «LT» (PAdES-LTV): VALIDe y Adobe la dan por válida, pero AutoFirma muestra «validación incompleta» porque no sabe comprobar la validación a largo plazo. Si necesitas que AutoFirma la dé por buena, desmárcalo: queda con sello de tiempo.</small>
         <small>El sello y la validación necesitan internet (solo se envía la huella del documento). Si fallan, se firma igualmente y se avisa.</small>
         <button class="primary wide" data-act="sign">Firmar y guardar…</button>
         <button class="wide" data-act="signnext">Firmar y pasar al siguiente firmante</button>

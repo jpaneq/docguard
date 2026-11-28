@@ -21,6 +21,9 @@ const Sign = {
     act('certinfo', () => this.certInfo());
     act('newsig', async () => { const id = await Sigs.create(); if (id) this.fillSigs(id); });
     act('managesigs', () => Sigs.manage());
+    act('oslist', () => this.loadOsCerts());
+    k('oscert').onchange = () => { this.osInfo(); document.dispatchEvent(new Event('signer-changed')); };
+    this.initOsTab();
     act('vforget_file', () => this.vaultForget('file'));
     act('vforget_card', () => this.vaultForget('card'));
     act('certadd', () => this.addCert());
@@ -68,6 +71,7 @@ const Sign = {
     $$('[data-src]', this.root).forEach(x => x.classList.toggle('on', x.dataset.src === src));
     $$('[data-pane]', this.root).forEach(p => { p.hidden = p.dataset.pane !== src; });
     if (src === 'card' && !this.modulesLoaded) this._modules = this.loadModules();
+    if (src === 'os' && !this.osLoaded) this.loadOsCerts();
     document.dispatchEvent(new Event('signer-changed'));
   },
   /* ---- Certificados guardados: varias personas (p. ej. tú y tu pareja) en el mismo equipo ---- */
@@ -201,13 +205,66 @@ const Sign = {
     await this._modules;
     if (this.module()) await this.listCards();
   },
+  /* ---- Certificados del propio sistema (Llavero de macOS / almacén de Windows) ---- */
+  initOsTab() {
+    const mac = /Mac/.test(navigator.platform), win = /Win/.test(navigator.platform);
+    if (!mac && !win) return;
+    const label = mac ? 'Llavero de Mac' : 'Almacén de Windows';
+    for (const b of [$('[data-role=ossrc]', this.root), $('[data-role=qossrc]')]) if (b) { b.hidden = false; b.textContent = label; }
+    $('[data-role=osstore]', this.root).textContent = mac ? 'el Llavero de macOS' : 'el almacén de certificados de Windows';
+  },
+  osSelected() { return (this.osCerts || []).find(c => c.id === this.k('oscert').value) || null; },
+  osName() { return this.osSelected()?.name || ''; },
+  osInfo() {
+    const c = this.osSelected();
+    $('.os-info', this.root).replaceChildren(...(c ? [h('div', { class: 'kv' },
+      h('b', {}, 'Titular'), h('span', {}, c.name), h('b', {}, 'Emisor'), h('span', {}, c.issuer),
+      h('b', {}, 'Válido'), h('span', {}, `${c.valid_from} – ${c.valid_to}${c.expired ? ' · CADUCADO' : ''}`))] : []));
+  },
+  async loadOsCerts() {
+    const r = await run('Buscando certificados del equipo…', () => api('os/list'));
+    if (!r) return false;
+    this.osLoaded = true;
+    this.osCerts = r.items;
+    const sel = this.k('oscert');
+    const prev = sel.value;
+    sel.replaceChildren(h('option', { value: '' }, r.items.length ? 'Elige un certificado…' : `No hay certificados con clave privada en ${r.store}`),
+      ...r.items.map(c => h('option', { value: c.id }, `${c.name} — hasta ${c.valid_to}${c.expired ? ' (caducado)' : ''}`)));
+    const first = r.items.find(c => c.id === prev) || r.items.find(c => !c.expired && !c.not_yet);
+    sel.value = first ? first.id : '';
+    this.osInfo();
+    document.dispatchEvent(new Event('signer-changed'));
+    return !!first;
+  },
+  /** Elegir el certificado del sistema desde otra herramienta (modo rápido de Proteger documentación). */
+  async pickOsCert() {
+    if (!this.osLoaded && !(await this.loadOsCerts()) && !(this.osCerts || []).length) return false;
+    return new Promise(resolve => {
+      let chosen = this.k('oscert').value || (this.osCerts[0] && this.osCerts[0].id);
+      const list = h('div', { class: 'cert-pick' }, this.osCerts.map(c => h('label', { class: 'cert-opt' },
+        h('input', { type: 'radio', name: 'oc', checked: c.id === chosen, onchange: () => { chosen = c.id; } }),
+        h('div', {}, h('b', {}, c.name), h('small', { class: 'muted' }, `${c.issuer} · hasta ${c.valid_to}${c.expired ? ' · caducado' : ''}`)))));
+      modal({
+        title: 'Certificados del equipo', body: list, onclose: () => resolve(false),
+        actions: [{ label: 'Cancelar', fn: () => resolve(false) }, { label: 'Usar este', primary: true, fn: () => {
+          this.k('oscert').value = chosen; this.osInfo(); document.dispatchEvent(new Event('signer-changed')); resolve(true);
+        } }],
+      });
+    });
+  },
   /** Nombre del titular si ya se conoce (para la vista previa). */
   signerHint() {
+    if (this.source === 'os') return this.osName();
     if (this.source === 'card') return this.card.state === 'ok' ? this.card.text : '';
     return this.certSubject || '';
   },
   /** Credenciales para firmar. Pide siempre el PIN o la contraseña (no se guardan). */
   async credential() {
+    if (this.source === 'os') {
+      if (!this.k('oscert').value && !(await this.pickOsCert())) return null;
+      const id = this.k('oscert').value;
+      return id ? { source: 'os', os_id: id } : null;
+    }
     if (this.source === 'card') {
       if (!this.k('p11cert').value) await this.useCard();
       const c = this.k('p11cert').value;
@@ -546,7 +603,11 @@ const Sign = {
   async sign(mode = 'save') {
     if (!this.info) return toast('Abre primero un PDF.', 'err');
     let cred, secretUsed = null;
-    if (this.source === 'card') {
+    if (this.source === 'os') {
+      const id = this.k('oscert').value;
+      if (!id) return toast('Pulsa «Buscar certificados del equipo» y elige uno.', 'err');
+      cred = { source: 'os', os_id: id };
+    } else if (this.source === 'card') {
       const c = this.k('p11cert').value;
       if (!c) return toast('Detecta la tarjeta y elige un certificado.', 'err');
       let pin = this.k('pin').value;

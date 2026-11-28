@@ -100,6 +100,7 @@ const Wm = {
       $$('[data-qsrc]', this.root).forEach(b => b.classList.toggle('on', b.dataset.qsrc === src));
       $$('[data-qpane]', this.root).forEach(p => { p.hidden = p.dataset.qpane !== src; });
       $('.q-cert', this.root).textContent = Sign.certSubject || Sign.certName || 'Ninguno';
+      $('.q-os', this.root).textContent = Sign.osName() || 'Ninguno';
     };
     for (const k of ['q_sign', 'q_ltv', 'q_ack']) this.k(k).addEventListener('change', () => { save(k, this.k(k).checked ? '1' : '0'); sync(); });
     for (const k of ['q_tsa', 'q_place']) this.k(k).addEventListener('change', () => { save(k, this.k(k).value); sync(); this.renderHide(); this.schedule(); });
@@ -111,6 +112,7 @@ const Wm = {
     };
     $$('[data-qsrc]', this.root).forEach(b => b.onclick = () => Sign.setSource(b.dataset.qsrc));
     $('[data-act=qcert]', this.root).onclick = () => Sign.pickCert();
+    $('[data-act=qos]', this.root).onclick = () => Sign.pickOsCert();
     $('[data-act=qcard]', this.root).onclick = () => Sign.useCard();
     document.addEventListener('signer-changed', () => { sync(); if (this.k('q_sign').checked) this.schedule(); });
     sync();

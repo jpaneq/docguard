@@ -667,11 +667,40 @@ def encrypt_pdf_bytes(pdf_bytes, password):
     return out.getvalue()
 
 
+def os_signer(cert_id):
+    """Firmante con un certificado instalado en el sistema (Llavero de macOS / almacén de Windows).
+    La clave privada no sale del sistema: éste firma y pide el permiso, la contraseña o el PIN que haga falta."""
+    import asyncio
+
+    import oskeys
+    from asn1crypto import x509 as asn1_x509
+    from pyhanko.sign.signers.pdf_cms import Signer
+    from pyhanko_certvalidator.registry import SimpleCertificateStore
+    certs = [asn1_x509.Certificate.load(d) for d in oskeys.chain(cert_id)]
+    if not certs:
+        raise ValueError("No se encuentra el certificado en el sistema.")
+    if certs[0].public_key.algorithm != "rsa":
+        raise ValueError("Solo se puede firmar con certificados RSA del sistema (el de la FNMT lo es).")
+
+    class OsSigner(Signer):
+        async def async_sign_raw(self, data, digest_algorithm, dry_run=False):
+            if dry_run:
+                return b"0" * 512
+            loop = asyncio.get_running_loop()
+            return await loop.run_in_executor(None, lambda: oskeys.sign(cert_id, data, digest_algorithm))
+
+    return OsSigner(signing_cert=certs[0], cert_registry=SimpleCertificateStore.from_certs(certs))
+
+
 @contextlib.contextmanager
 def open_signer(cred):
     """Firmante con las credenciales de la interfaz. Con DNIe se abre una sola sesión (un
     solo uso del PIN) para todos los archivos."""
-    if cred.get("source") == "card":
+    if cred.get("source") == "os":
+        if not cred.get("os_id"):
+            raise ValueError("Elige el certificado del sistema.")
+        yield os_signer(cred["os_id"])
+    elif cred.get("source") == "card":
         if not cred.get("pin"):
             raise ValueError("Escribe el PIN de la tarjeta.")
         signer, session = pkcs11_signer(cred["module"], cred["token"], cred["cert_id"], cred["pin"], cred.get("serial"))

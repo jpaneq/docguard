@@ -261,6 +261,55 @@ def _find_token(lib, token_label, token_serial=None):
                          "certificado de quien firma (o deja solo su tarjeta en el lector).")
 
 
+def _only_raw_rsa(token):
+    """True si la tarjeta solo firma con RSA_PKCS «a pelo» y no calcula el hash por dentro con SHA-256 (el DNIe
+    solo ofrece RSA_PKCS y SHA1_RSA_PKCS: pedirle SHA256_RSA_PKCS da «MechanismInvalid»)."""
+    try:
+        from pkcs11 import Mechanism
+        mechs = set(token.slot.get_mechanisms())
+    except Exception:
+        return False
+    return Mechanism.RSA_PKCS in mechs and Mechanism.SHA256_RSA_PKCS not in mechs
+
+
+def _raw_rsa_signer_class():
+    from pyhanko.sign.pkcs11 import PKCS11Signer
+
+    class RawRsaSigner(PKCS11Signer):
+        """Firma RSA para tarjetas sin hash interno: el resumen (SHA-256…) se calcula aquí, se envuelve en su
+        DigestInfo y la tarjeta solo aplica RSA_PKCS (relleno PKCS#1 v1.5 + firma con la clave privada)."""
+
+        async def async_sign_raw(self, data, digest_algorithm, dry_run=False):
+            if dry_run:
+                return b"0" * 512
+            import asyncio
+
+            from pkcs11 import Mechanism
+            await self.ensure_objects_loaded()
+            info = digest_info(data, digest_algorithm)
+            key = self._key_handle
+            loop = asyncio.get_running_loop()
+            return await loop.run_in_executor(None, lambda: key.sign(info, mechanism=Mechanism.RSA_PKCS))
+
+    return RawRsaSigner
+
+
+def digest_info(data, digest_algorithm):
+    """DigestInfo (PKCS#1) del resumen de `data`: lo que una tarjeta con RSA_PKCS espera recibir para firmar."""
+    import hashlib
+
+    from asn1crypto import algos, core
+    name = digest_algorithm.lower().replace("-", "")
+    digest = hashlib.new(name, data).digest()
+    algo = algos.DigestAlgorithm({"algorithm": name, "parameters": core.Null()})
+    return algos.DigestInfo({"digest_algorithm": algo, "digest": digest}).dump()
+
+
+class _RawRsaSigner:  # se sustituye por la clase real al usarse (pyHanko se importa solo cuando hace falta)
+    def __new__(cls, *a, **k):
+        return _raw_rsa_signer_class()(*a, **k)
+
+
 def pkcs11_signer(module, token_label, cert_id, pin, token_serial=None):
     """Abre la tarjeta con el PIN y devuelve (firmante, sesión). Cierra la sesión al terminar."""
     import pkcs11
@@ -276,6 +325,8 @@ def pkcs11_signer(module, token_label, cert_id, pin, token_serial=None):
     except pkcs11.exceptions.NoSuchToken:
         raise ValueError("No se encuentra la tarjeta. ¿Está en el lector?")
     cid = bytes.fromhex(cert_id)
+    if _only_raw_rsa(token):
+        return _RawRsaSigner(session, cert_id=cid, key_id=cid), session
     return PKCS11Signer(session, cert_id=cid, key_id=cid), session
 
 

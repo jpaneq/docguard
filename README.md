@@ -239,6 +239,8 @@ Cada módulo se puede trabajar por separado. El servidor expone cada función co
 
 - `v1.54`: Unir PDFs con arrastre propio (util.js: startPointerDrag/dragSort), grupos arrastrables, selección múltiple y botones ◀ ▶; lista y páginas siempre coordinadas.
 
+- `v1.55`: firma con DNIe: tarjetas que solo ofrecen RSA_PKCS (sin hash interno) se firman con el DigestInfo calculado fuera (`signing._RawRsaSigner`); arregla «MechanismInvalid».
+
 ## Publicar una versión nueva
 1. Cambia `VERSION` en `core.py` (por ejemplo `1.18`).
 2. Crea la etiqueta igual y súbela: `git tag v1.18 && git push origin main --tags`.

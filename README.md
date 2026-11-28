@@ -237,6 +237,8 @@ Cada módulo se puede trabajar por separado. El servidor expone cada función co
 
 - `v1.53`: tras guardar un resultado, las herramientas (Unir, Convertir, Censurar, Firma…) empiezan limpias al volver a entrar; botón «Vaciar lista».
 
+- `v1.54`: Unir PDFs con arrastre propio (util.js: startPointerDrag/dragSort), grupos arrastrables, selección múltiple y botones ◀ ▶; lista y páginas siempre coordinadas.
+
 ## Publicar una versión nueva
 1. Cambia `VERSION` en `core.py` (por ejemplo `1.18`).
 2. Crea la etiqueta igual y súbela: `git tag v1.18 && git push origin main --tags`.

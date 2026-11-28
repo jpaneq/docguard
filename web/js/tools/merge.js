@@ -9,13 +9,20 @@ const Merge = {
     this.root = $('#tool-merge');
     this.view = 'list';
     this.pages = null;       // [{id, idx, rot}] cuando se ha tocado la cuadrícula; null = orden de la lista
+    this.sel = new Set();    // páginas seleccionadas en la cuadrícula
+    this.lastSel = null;
     this.files = new FileList($('[data-role=files]', this.root), {
-      accept: ACCEPT_DOCS, onchange: () => this.syncFromList(),
+      accept: ACCEPT_DOCS, onchange: () => this.syncFromList(), onmove: (it, j) => this.onListMove(it, j),
     });
     $$('[data-view]', this.root).forEach(b => b.onclick = () => this.setView(b.dataset.view));
     $('[data-act=add]', this.root).onclick = async () => this.insertFiles(await pickFiles(ACCEPT_DOCS, true), null);
     $('[data-act=merge]', this.root).onclick = () => this.merge();
-    $('[data-act=reset]', this.root).onclick = () => { this.pages = null; this.render(); };
+    $('[data-act=reset]', this.root).onclick = () => { this.pages = null; this.sel.clear(); this.render(); };
+    document.addEventListener('keydown', e => {
+      if (!this.root.classList.contains('active') || this.view !== 'grid' || /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return;
+      if ((e.key === 'Delete' || e.key === 'Backspace') && this.sel.size) { e.preventDefault(); this.removeSelected(); }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') { e.preventDefault(); this.sel = new Set(this.currentPages().map((_, i) => i)); this.render(); }
+    });
     dropTarget($('[data-pane=grid]', this.root), f => this.insertFiles(f, null));
   },
   loadInfo(info) { this.files.setItems([info]); },
@@ -74,64 +81,151 @@ const Merge = {
   },
   render() {
     const pages = this.currentPages();
+    this.sel = new Set([...this.sel].filter(i => i < pages.length));
     $('[data-role=count]', this.root).textContent = this.files.items.length
-      ? `${this.files.items.length} documento(s) · ${pages.length} página(s)` : '';
+      ? `${this.files.items.length} documento(s) · ${pages.length} página(s)${this.sel.size ? ` · ${this.sel.size} seleccionada(s)` : ''}` : '';
     $('[data-act=reset]', this.root).hidden = !this.pages;
     if (this.view !== 'grid') return;
     const grid = $('[data-pane=grid]', this.root);
+    const keep = grid.scrollTop;
     grid.innerHTML = '';
     if (!pages.length) {
       grid.append(h('div', { class: 'empty' }, 'Añade o arrastra aquí PDFs o imágenes para ver sus páginas.'));
       return;
     }
-    // leyenda de documentos
-    grid.append(h('div', { class: 'merge-legend' }, this.files.items.map(f =>
-      h('span', { class: 'lg' }, h('i', { style: `background:${this.color(f.id)}` }), f.name))));
+    const order = this.docOrder();
+    // grupos (un documento = un color): se arrastran enteros o se mueven con ◀ ▶
+    grid.append(h('div', { class: 'merge-help' }, 'Arrastra una página (o varias, con ⌘/Ctrl o Mayús) para colocarla donde quieras. Arrastra un grupo de color para mover el documento entero, o usa ◀ ▶.'),
+      h('div', { class: 'merge-legend' }, order.map((id, gi) => {
+        const f = this.docOf(id);
+        const chip = h('span', { class: 'lg grp', style: `--dc:${this.color(id)}`, title: 'Arrastra para mover todo el documento' },
+          h('i', { style: `background:${this.color(id)}` }), h('b', {}, f?.name || ''),
+          h('button', { title: 'Mover el documento antes', disabled: gi === 0, onclick: () => this.shiftGroup(id, -1) }, '◀'),
+          h('button', { title: 'Mover el documento después', disabled: gi === order.length - 1, onclick: () => this.shiftGroup(id, 1) }, '▶'));
+        chip.addEventListener('mousedown', e => {
+          if (e.target.closest('button')) return;
+          startPointerDrag(e, chip, { container: wrap, itemSel: '.mp', axis: 'x', scroller: grid, onDrop: to => this.moveGroup(id, to) });
+        });
+        return chip;
+      })));
     const wrap = h('div', { class: 'merge-pages' });
     const slot = pos => {
-      const b = h('button', { class: 'ins', title: 'Insertar aquí un PDF o una imagen' }, '+');
+      const b = h('button', { class: 'ins', 'data-pos': pos, title: 'Insertar aquí un PDF o una imagen' }, '+');
       b.onclick = async () => this.insertFiles(await pickFiles(ACCEPT_DOCS, true), pos);
-      b.addEventListener('dragover', e => { if (e.dataTransfer.types.includes('Files') || e.dataTransfer.types.includes('text/x-mp')) { e.preventDefault(); b.classList.add('over'); } });
+      b.addEventListener('dragover', e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); b.classList.add('over'); } });
       b.addEventListener('dragleave', () => b.classList.remove('over'));
       b.addEventListener('drop', e => {
         e.preventDefault(); e.stopPropagation(); b.classList.remove('over');
-        if (e.dataTransfer.files.length) return this.insertFiles([...e.dataTransfer.files], pos);
-        const from = e.dataTransfer.getData('text/x-mp');
-        if (from !== '') this.movePage(+from, pos);
+        if (e.dataTransfer.files.length) this.insertFiles([...e.dataTransfer.files], pos);
       });
       return b;
     };
     pages.forEach((p, k) => {
       wrap.append(slot(k));
       const doc = this.docOf(p.id);
-      const col = this.color(p.id);
-      const card = h('div', { class: 'mp', draggable: true, style: `--dc:${col}`, title: `${doc?.name || ''} — página ${p.idx + 1}` },
+      const card = h('div', { class: 'mp' + (this.sel.has(k) ? ' sel' : ''), style: `--dc:${this.color(p.id)}`, title: `${doc?.name || ''} — página ${p.idx + 1}` },
         h('div', { class: 'mp-img' }, h('img', { src: pageUrl(p.id, p.idx, 0.3), style: `transform:rotate(${p.rot}deg)`, draggable: false, loading: 'lazy' })),
         h('div', { class: 'mp-foot' },
           h('span', { class: 'mp-n' }, k + 1),
-          h('span', { class: 'mp-doc' }, `${(doc?.name || '').replace(/\.[^.]+$/, '').slice(0, 14)} · p${p.idx + 1}`),
-          h('span', {},
+          h('span', { class: 'mp-doc' }, `${(doc?.name || '').replace(/\.[^.]+$/, '').slice(0, 12)} · p${p.idx + 1}`),
+          h('span', { class: 'mp-btns' },
+            h('button', { title: 'Mover una posición antes', disabled: k === 0, onclick: () => this.movePages([k], k - 1) }, '◀'),
+            h('button', { title: 'Mover una posición después', disabled: k === pages.length - 1, onclick: () => this.movePages([k], k + 2) }, '▶'),
             h('button', { title: 'Girar', onclick: () => { this.edit(); this.pages[k].rot = (this.pages[k].rot + 90) % 360; this.render(); } }, '↻'),
-            h('button', { title: 'Quitar esta página', onclick: () => { this.edit(); this.pages.splice(k, 1); this.render(); } }, '✕'))));
-      card.addEventListener('dragstart', e => e.dataTransfer.setData('text/x-mp', k));
-      card.addEventListener('dragover', e => { if (e.dataTransfer.types.includes('text/x-mp')) { e.preventDefault(); card.classList.add('over'); } });
-      card.addEventListener('dragleave', () => card.classList.remove('over'));
-      card.addEventListener('drop', e => {
-        const from = e.dataTransfer.getData('text/x-mp');
-        if (from === '') return;
-        e.preventDefault(); e.stopPropagation();
-        this.movePage(+from, k);
+            h('button', { title: 'Quitar esta página', onclick: () => { this.edit(); this.pages.splice(k, 1); this.sel.clear(); this.syncListOrder(); this.render(); } }, '✕'))));
+      card.addEventListener('mousedown', e => {
+        if (e.target.closest('button')) return;
+        startPointerDrag(e, card, {
+          container: wrap, itemSel: '.mp', axis: 'x', scroller: grid,
+          onClick: ev => this.select(k, ev),
+          onDrop: to => this.movePages(this.sel.has(k) ? [...this.sel] : [k], to),
+        });
       });
       wrap.append(card);
     });
     wrap.append(slot(pages.length));
     grid.append(wrap);
+    grid.scrollTop = keep;
+  },
+  /** Documentos en el orden en que aparecen sus páginas. */
+  docOrder() {
+    const seen = [];
+    for (const p of this.currentPages()) if (!seen.includes(p.id)) seen.push(p.id);
+    return seen;
+  },
+  select(k, ev) {
+    if (ev.metaKey || ev.ctrlKey) { this.sel.has(k) ? this.sel.delete(k) : this.sel.add(k); }
+    else if (ev.shiftKey && this.lastSel !== null) {
+      const [a, b] = [Math.min(this.lastSel, k), Math.max(this.lastSel, k)];
+      for (let i = a; i <= b; i++) this.sel.add(i);
+    } else this.sel = this.sel.size === 1 && this.sel.has(k) ? new Set() : new Set([k]);
+    this.lastSel = k;
+    this.render();
   },
   edit() { if (!this.pages) this.pages = this.currentPages().map(p => ({ ...p })); },
-  movePage(from, to) {
+  /** Los documentos de la lista siguen el orden de las páginas (así lista y cuadrícula nunca se contradicen). */
+  syncListOrder() {
+    const order = this.docOrder();
+    this.files.items.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+    this.files.render();
+  },
+  /** Mueve las páginas `idx` para que queden antes de la posición `to` (de 0 a n, sobre el orden actual). */
+  movePages(idx, to) {
     this.edit();
-    const [p] = this.pages.splice(from, 1);
-    this.pages.splice(to > from ? to - 1 : to, 0, p);
+    idx = [...new Set(idx)].sort((a, b) => a - b);
+    const moving = idx.map(i => this.pages[i]);
+    const before = idx.filter(i => i < to).length;
+    const rest = this.pages.filter((_, i) => !idx.includes(i));
+    const at = Math.max(0, Math.min(rest.length, to - before));
+    rest.splice(at, 0, ...moving);
+    if (rest.every((p, i) => p === this.pages[i])) return;  // no cambia nada
+    this.pages = rest;
+    this.sel = new Set(moving.map((_, k) => at + k));
+    this.syncListOrder();
+    this.render();
+  },
+  /** Mueve un documento entero (todas sus páginas, en su orden) para que quede antes de la posición `to`. */
+  moveGroup(id, to) {
+    this.edit();
+    const P = this.pages, grp = P.filter(p => p.id === id), rest = P.filter(p => p.id !== id);
+    const at = P.slice(0, to).filter(p => p.id !== id).length;
+    rest.splice(at, 0, ...grp);
+    if (rest.every((p, i) => p === P[i])) return;
+    this.pages = rest;
+    this.sel.clear();
+    this.syncListOrder();
+    this.render();
+  },
+  /** El documento `id` pasa a colocarse justo antes del documento `beforeId` (null = al final). */
+  placeGroupBefore(id, beforeId) {
+    this.edit();
+    const grp = this.pages.filter(p => p.id === id), rest = this.pages.filter(p => p.id !== id);
+    const at = beforeId ? rest.findIndex(p => p.id === beforeId) : rest.length;
+    rest.splice(at < 0 ? rest.length : at, 0, ...grp);
+    this.pages = rest;
+  },
+  /** ◀ ▶ de un grupo: un documento antes o después. */
+  shiftGroup(id, dir) {
+    const order = this.docOrder(), i = order.indexOf(id), j = i + dir;
+    if (j < 0 || j >= order.length) return;
+    this.placeGroupBefore(id, dir < 0 ? order[j] : (order[j + 1] || null));
+    this.sel.clear();
+    this.syncListOrder();
+    this.render();
+  },
+  /** Se reordenó un documento en la lista: si ya se tocaron páginas, su grupo de páginas se mueve igual. */
+  onListMove(it, j) {
+    if (!this.pages) return;
+    const next = this.files.items[j + 1];
+    this.placeGroupBefore(it.id, next ? next.id : null);
+    this.sel.clear();
+  },
+  removeSelected() {
+    if (!this.sel.size) return;
+    this.edit();
+    this.pages = this.pages.filter((_, i) => !this.sel.has(i));
+    this.sel.clear();
+    this.syncListOrder();
     this.render();
   },
   async merge() {

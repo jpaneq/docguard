@@ -162,6 +162,99 @@ function dropTarget(el, cb) {
     cb([...e.dataTransfer.files]);
   });
 }
+/* ---- Reordenar arrastrando con el ratón ----
+   No usa el arrastrar-y-soltar del navegador (falla o es irregular en algunas ventanas nativas, sobre todo en
+   Windows): sigue el ratón con eventos propios, enseña dónde caerá y se desplaza solo cerca de los bordes. */
+
+/** Empieza a seguir el ratón desde `e` sobre `src`. Los destinos son los elementos `itemSel` de `container`
+ *  (en orden). Al soltar llama a onDrop(índiceDeInserción, evento) con un valor de 0 a n («antes del elemento k»).
+ *  Si apenas se mueve, es un clic normal y llama a onClick(evento). axis: 'x' (cuadrícula) o 'y' (lista). */
+function startPointerDrag(e, src, { container, itemSel, axis = 'x', scroller = null, onDrop, onClick = null, ghostOf = src }) {
+  if (e.button !== 0) return;
+  e.preventDefault();  // evita el arrastre nativo de imágenes y la selección de texto, que cortan los eventos del ratón
+  const x0 = e.clientX, y0 = e.clientY;
+  let ghost = null, mark = null, to = null, raf = 0, last = e;
+  const items = () => [...container.querySelectorAll(itemSel)];
+  const clearMark = () => { if (mark) { mark.el.classList.remove('db', 'da'); mark = null; } };
+  const locate = ev => {
+    const list = items();
+    if (!list.length) return null;
+    let best = null, bd = Infinity;
+    list.forEach((el, i) => {
+      const r = el.getBoundingClientRect();
+      const inside = ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom;
+      const d = inside ? -1 : Math.hypot(Math.max(r.left - ev.clientX, 0, ev.clientX - r.right), Math.max(r.top - ev.clientY, 0, ev.clientY - r.bottom));
+      if (d < bd) { bd = d; best = { el, i, r }; }
+    });
+    if (bd > 90) return null;  // lejos de todo: no se suelta en ninguna parte
+    const after = axis === 'x' ? ev.clientX > (best.r.left + best.r.right) / 2 : ev.clientY > (best.r.top + best.r.bottom) / 2;
+    return { el: best.el, index: best.i + (after ? 1 : 0), after };
+  };
+  const frame = () => {
+    raf = 0;
+    if (!ghost) return;
+    const ev = last;
+    ghost.style.transform = `translate(${ev.clientX + 10}px, ${ev.clientY + 10}px)`;
+    const sc = scroller || container;
+    const r = sc.getBoundingClientRect();
+    if (ev.clientY < r.top + 36) sc.scrollTop -= 14; else if (ev.clientY > r.bottom - 36) sc.scrollTop += 14;
+    const t = locate(ev);
+    clearMark();
+    to = t ? t.index : null;
+    if (t) { t.el.classList.add(t.after ? 'da' : 'db'); mark = t; }
+    if (document.body.classList.contains('dragging-sort')) raf = requestAnimationFrame(frame);
+  };
+  const move = ev => {
+    last = ev;
+    if (!ghost) {
+      if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < 5) return;
+      const r = ghostOf.getBoundingClientRect();
+      ghost = ghostOf.cloneNode(true);
+      ghost.classList.add('sort-ghost');
+      Object.assign(ghost.style, { width: r.width + 'px', position: 'fixed', left: '0', top: '0', pointerEvents: 'none', zIndex: 200 });
+      document.body.append(ghost);
+      src.classList.add('sort-src');
+      document.body.classList.add('dragging-sort');
+    }
+    ev.preventDefault();
+    if (!raf) raf = requestAnimationFrame(frame);
+  };
+  const up = ev => {
+    window.removeEventListener('mousemove', move, true);
+    window.removeEventListener('mouseup', up, true);
+    cancelAnimationFrame(raf);
+    const dragged = !!ghost;
+    if (dragged) {
+      ghost.remove();
+      src.classList.remove('sort-src');
+      document.body.classList.remove('dragging-sort');
+      const t = locate(ev);  // se vuelve a calcular con la posición exacta al soltar
+      to = t ? t.index : null;
+      clearMark();
+      // el clic que sigue a soltar no debe activar nada
+      window.addEventListener('click', c => { c.stopPropagation(); c.preventDefault(); }, { capture: true, once: true });
+      if (to !== null) onDrop(to, ev);
+    } else onClick?.(ev);
+  };
+  window.addEventListener('mousemove', move, true);
+  window.addEventListener('mouseup', up, true);
+}
+
+/** Atajo: cada elemento `item` de `container` se puede arrastrar para reordenarlo. onMove(desde, hasta) recibe
+ *  la posición final (ya ajustada). Los botones, enlaces y campos dentro del elemento siguen funcionando. */
+function dragSort(container, { item, axis = 'x', scroller = null, ignore = 'button, a, input, select, textarea, label', onMove, onClick = null, ghostOf = null }) {
+  container.addEventListener('mousedown', e => {
+    const el = e.target.closest(item);
+    if (!el || !container.contains(el) || e.target.closest(ignore)) return;
+    const from = [...container.querySelectorAll(item)].indexOf(el);
+    startPointerDrag(e, el, {
+      container, itemSel: item, axis, scroller, onClick: onClick ? ev => onClick(from, ev) : null,
+      ghostOf: ghostOf ? ghostOf(el) : el,
+      onDrop: to => { const dest = to > from ? to - 1 : to; if (dest !== from) onMove(from, dest); },
+    });
+  });
+}
+
 window.addEventListener('dragover', e => e.preventDefault());
 window.addEventListener('drop', e => e.preventDefault());
 

@@ -6,11 +6,12 @@
    ====================================================================== */
 
 class FileList {
-  constructor(el, { multiple = true, accept = '', onchange = null, onselect = null, hint = null } = {}) {
-    Object.assign(this, { el, multiple, accept, onchange, onselect });
+  constructor(el, { multiple = true, accept = '', onchange = null, onselect = null, onmove = null, hint = null } = {}) {
+    Object.assign(this, { el, multiple, accept, onchange, onselect, onmove });
     this.items = []; this.cur = 0;
     this.hint = hint || (multiple ? 'Arrastra aquí los archivos o' : 'Arrastra aquí el archivo o');
     dropTarget(el, files => this.add(files));
+    if (multiple) dragSort(el, { item: '.file', axis: 'y', onMove: (from, to) => this.move(from, to) });
     this.render();
   }
   async add(files) {
@@ -35,18 +36,12 @@ class FileList {
   render() {
     this.el.innerHTML = '';
     this.items.forEach((it, i) => {
-      const row = h('div', { class: 'file' + (this.onselect && i === this.cur ? ' cur' : ''), draggable: true, title: it.name },
+      const row = h('div', { class: 'file' + (this.onselect && i === this.cur ? ' cur' : ''), title: it.name },
         h('span', { class: 'n' }, it.name), h('small', {}, kb(it.size)),
         this.multiple && h('button', { title: 'Subir', onclick: e => { e.stopPropagation(); this.move(i, i - 1); } }, '↑'),
         this.multiple && h('button', { title: 'Bajar', onclick: e => { e.stopPropagation(); this.move(i, i + 1); } }, '↓'),
         h('button', { title: 'Quitar', onclick: e => { e.stopPropagation(); this.remove(i); } }, '✕'));
       row.addEventListener('click', () => { if (this.onselect) { this.cur = i; this.render(); this.onselect(it); } });
-      row.addEventListener('dragstart', e => e.dataTransfer.setData('text/x-idx', i));
-      row.addEventListener('dragover', e => { if (e.dataTransfer.types.includes('text/x-idx')) e.preventDefault(); });
-      row.addEventListener('drop', e => {
-        const from = e.dataTransfer.getData('text/x-idx');
-        if (from !== '') { e.preventDefault(); e.stopPropagation(); this.move(+from, i); }
-      });
       this.el.append(row);
     });
     this.el.append(h('div', { class: 'hint' }, this.hint + ' ',
@@ -67,6 +62,7 @@ class FileList {
     const [it] = this.items.splice(i, 1);
     this.items.splice(j, 0, it);
     this.cur = j;
+    this.onmove?.(it, j);
     this.render();
     this.onchange?.(this.items);
   }

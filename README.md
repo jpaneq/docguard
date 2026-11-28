@@ -243,6 +243,8 @@ Cada módulo se puede trabajar por separado. El servidor expone cada función co
 
 - `v1.56`: firmas manuscritas con nombre y edición (`sigimg/update`, «Mis firmas»); certificados .p12 guardados (`certs/*`, carpeta `certificados/`), varios por equipo, sin guardar contraseñas.
 
+- `v1.57`: contraseñas/PIN guardados con huella o Windows Hello (`secure.py`: keyring + LocalAuthentication / UserConsentVerifier; opcional, por certificado o tarjeta); versión visible en la barra superior.
+
 ## Publicar una versión nueva
 1. Cambia `VERSION` en `core.py` (por ejemplo `1.18`).
 2. Crea la etiqueta igual y súbela: `git tag v1.18 && git push origin main --tags`.

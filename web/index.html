@@ -9,7 +9,7 @@
 </head>
 <body>
 <header class="topbar">
-  <div class="tb-brand"><img src="icon.png" alt=""><span>DocGuard</span></div>
+  <div class="tb-brand"><img src="icon.png" alt=""><span>DocGuard</span><small class="tb-ver" data-role="vtag" title="Versión de DocGuard que se está ejecutando"></small></div>
   <button class="tb-btn tb-files" data-act="files" title="Explorador de archivos (Ctrl+Mayús+E)"></button>
   <button class="tb-tab" data-view="home">Inicio</button>
   <button class="tb-tab" data-view="tools">Herramientas</button>
@@ -280,6 +280,10 @@
           <small>Puedes guardar varios (el tuyo y el de otra persona) y elegir con cuál firmar. La contraseña no se guarda.</small>
           <label>Contraseña del certificado <input type="password" data-k="password"></label>
           <label class="inline"><input type="checkbox" data-k="remember"> Recordar la contraseña hasta cerrar DocGuard</label>
+          <div class="vault" data-role="vault-file" hidden>
+            <label class="inline vault-check"><input type="checkbox" data-k="vault_file"><span>Guardar la contraseña y usar <b data-role="vlabel"></b> para desbloquearla</span></label>
+            <div class="vault-note" hidden>🔐 Contraseña guardada: se pedirá <span data-role="vlabel"></span> al firmar. <button class="link" data-act="vforget_file">Olvidar</button></div>
+          </div>
           <button data-act="certinfo">Comprobar certificado</button>
           <div class="cert-info"></div>
           <details><summary>¿Cómo consigo el archivo de mi certificado FNMT?</summary>
@@ -298,6 +302,10 @@
           <button data-act="p11list" class="wide">Detectar tarjeta y certificados</button>
           <label>Certificado <select data-k="p11cert"><option value="">Inserta la tarjeta y pulsa «Detectar»</option></select></label>
           <label>PIN <input type="password" data-k="pin" autocomplete="off"></label>
+          <div class="vault" data-role="vault-card" hidden>
+            <label class="inline vault-check"><input type="checkbox" data-k="vault_card"><span>Guardar el PIN y usar <b data-role="vlabel"></b> para desbloquearlo</span></label>
+            <div class="vault-note" hidden>🔐 PIN guardado: se pedirá <span data-role="vlabel"></span> al firmar. <button class="link" data-act="vforget_card">Olvidar</button></div>
+          </div>
           <button data-act="p11login" class="wide">Conectar (verificar PIN)</button>
           <small>El DNIe se bloquea tras 3 PIN erróneos. El PIN solo se usa en este equipo para esta firma y no se guarda.</small>
           <details><summary>¿Qué necesito para usar el DNIe?</summary>

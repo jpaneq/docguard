@@ -21,6 +21,8 @@ const Sign = {
     act('certinfo', () => this.certInfo());
     act('newsig', async () => { const id = await Sigs.create(); if (id) this.fillSigs(id); });
     act('managesigs', () => Sigs.manage());
+    act('vforget_file', () => this.vaultForget('file'));
+    act('vforget_card', () => this.vaultForget('card'));
     act('certadd', () => this.addCert());
     act('certren', () => this.renameCert());
     act('certdel', () => this.deleteCert());
@@ -93,6 +95,7 @@ const Sign = {
     for (const b of ['certren', 'certdel']) $(`[data-act=${b}]`, this.root).disabled = !c;
     $('.cert-info', this.root).innerHTML = '';
     document.dispatchEvent(new Event('signer-changed'));
+    this.vaultRefresh();
   },
   /** Añade un certificado (.p12/.pfx) a la lista: se pide su contraseña una vez para comprobarlo y ponerle nombre. */
   async addCert() {
@@ -149,6 +152,49 @@ const Sign = {
       });
     });
   },
+  /* ---- Contraseña / PIN guardados con huella o Windows Hello (opcional) ---- */
+  vaultKey(which) {
+    if (which === 'card') {
+      try { const c = JSON.parse(this.k('p11cert').value || 'null'); return c?.serial ? 'dnie:' + c.serial : null; } catch (e) { return null; }
+    }
+    return this.certId ? 'cert:' + this.certId : null;
+  },
+  async vaultRefresh() {
+    if (!this.vstat) this.vstat = await api('vault/status').catch(() => ({ available: false }));
+    for (const which of ['file', 'card']) {
+      const box = $(`[data-role=vault-${which}]`, this.root);
+      if (!box) continue;
+      const key = this.vaultKey(which);
+      box.hidden = !this.vstat.available || !key;
+      if (box.hidden) continue;
+      const has = !!(await api('vault/has', { key }).catch(() => ({}))).has;
+      $('.vault-check', box).hidden = has;
+      $('.vault-note', box).hidden = !has;
+      $$('[data-role=vlabel]', box).forEach(e => { e.textContent = this.vstat.label; });
+    }
+  },
+  /** Devuelve lo guardado para este certificado o tarjeta (pide huella / Windows Hello) o null si no hay nada. */
+  async vaultGet(which) {
+    const key = this.vaultKey(which);
+    if (!key || !this.vstat?.available || !(await api('vault/has', { key }).catch(() => ({}))).has) return null;
+    const r = await run(`Esperando ${this.vstat.label}…`, () => api('vault/get', { key }));
+    return r ? r.secret : undefined;  // undefined = se canceló: no se sigue
+  },
+  /** Si se marcó «guardar», guarda el secreto con el que se acaba de firmar bien. */
+  async vaultSaveIfAsked(which, secret) {
+    const key = this.vaultKey(which);
+    const box = $(`[data-role=vault-${which}]`, this.root);
+    if (!key || !secret || !box || box.hidden || !this.k('vault_' + which).checked) return;
+    const r = await api('vault/save', { key, secret, label: this.certName || this.card?.text || '' }).catch(e => { toast('No se pudo guardar: ' + e.message, 'err'); return null; });
+    this.k('vault_' + which).checked = false;
+    if (r) { toast(`Guardado con ${this.vstat.label}. La próxima vez no tendrás que escribirlo.`, 'ok', [], 5000); this.vaultRefresh(); }
+  },
+  async vaultForget(which) {
+    const key = this.vaultKey(which);
+    if (!key || !(await confirmBox('Olvidar', '¿Olvidar lo guardado? La próxima vez tendrás que escribirlo.', 'Olvidar'))) return;
+    await api('vault/delete', { key });
+    this.vaultRefresh();
+  },
   /** Detecta el DNIe (o tarjeta) desde otra herramienta. */
   async useCard() {
     this.setSource('card');
@@ -166,13 +212,19 @@ const Sign = {
       if (!this.k('p11cert').value) await this.useCard();
       const c = this.k('p11cert').value;
       if (!c) { toast('No se detecta el DNIe. Insértalo en el lector (ver «Firma digital» para instalar el módulo).', 'err', [], 8000); return null; }
-      const pin = await ask('PIN del DNIe', 'PIN de la tarjeta (se bloquea tras 3 intentos fallidos; no se guarda)', '', { password: true });
+      await this.vaultRefresh();
+      let pin = await this.vaultGet('card');
+      if (pin === undefined) return null;
+      if (!pin) pin = await ask('PIN del DNIe', 'PIN de la tarjeta (se bloquea tras 3 intentos fallidos; no se guarda)', '', { password: true });
       if (!pin) return null;
       const { token, serial, id } = JSON.parse(c);
       return { source: 'card', module: this.module(), token, serial, cert_id: id, pin };
     }
     if (!this.p12 && !(await this.pickCert())) return null;
-    const cached = this.certId && this.pwCache[this.certId];
+    await this.vaultRefresh();
+    const saved = await this.vaultGet('file');
+    if (saved === undefined) return null;
+    const cached = saved || (this.certId && this.pwCache[this.certId]);
     const pw = cached || await ask('Contraseña del certificado', `Contraseña de ${this.certName || 'tu certificado'} (no se guarda)`, '', { password: true });
     if (pw === null) return null;
     if (this.certId && this.k('remember').checked) this.pwCache[this.certId] = pw;
@@ -264,6 +316,7 @@ const Sign = {
   /** Indicador del DNIe: off (gris), found (ámbar, falta PIN), ok (verde, conectado). */
   setCard(state, text) {
     this.card = { state, text };
+    setTimeout(() => this.vaultRefresh(), 0);
     const labels = { off: 'Sin tarjeta', found: 'Tarjeta detectada — introduce el PIN', ok: 'DNIe conectado' };
     for (const el of $$('.card-status')) {
       el.className = el.className.replace(/\b(off|found|ok)\b/g, '').trim() + ' ' + state;
@@ -492,16 +545,22 @@ const Sign = {
   },
   async sign(mode = 'save') {
     if (!this.info) return toast('Abre primero un PDF.', 'err');
-    let cred;
+    let cred, secretUsed = null;
     if (this.source === 'card') {
       const c = this.k('p11cert').value;
       if (!c) return toast('Detecta la tarjeta y elige un certificado.', 'err');
-      if (!this.k('pin').value) return toast('Escribe el PIN de la tarjeta.', 'err');
+      let pin = this.k('pin').value;
+      if (!pin) { pin = await this.vaultGet('card'); if (pin === undefined) return; }
+      if (!pin) return toast('Escribe el PIN de la tarjeta.', 'err');
       const { token, serial, id } = JSON.parse(c);
-      cred = { source: 'card', module: this.module(), token, serial, cert_id: id, pin: this.k('pin').value };
+      cred = { source: 'card', module: this.module(), token, serial, cert_id: id, pin };
+      secretUsed = { which: 'card', value: this.k('pin').value };
     } else {
       if (!this.p12) return toast('Elige el certificado (.p12 / .pfx).', 'err');
-      cred = { source: 'file', p12: this.p12, password: this.k('password').value };
+      let pw = this.k('password').value;
+      if (!pw) { const saved = await this.vaultGet('file'); if (saved === undefined) return; pw = saved || ''; }
+      cred = { source: 'file', p12: this.p12, password: pw };
+      secretUsed = { which: 'file', value: this.k('password').value };
       if (this.certId && this.k('remember').checked) this.pwCache[this.certId] = cred.password;
     }
     const margin = this.k('margin').checked;  // tiene prioridad sobre un recuadro preparado (queda libre para su firmante)
@@ -517,6 +576,7 @@ const Sign = {
     }));
     if (this.source === 'card' && !res && this.card.state === 'ok') this.setCard('found', this.card.text);
     if (!res) return;
+    if (secretUsed?.value) this.vaultSaveIfAsked(secretUsed.which, secretUsed.value);  // firmó bien: ya se puede guardar
     if (res.notes?.length && mode !== 'save') toast(res.notes.join(' · '), '', [], 8000);
     if (mode === 'next') return this.nextSigner(res);
     if (mode === 'mail') return this.mailResult(res);

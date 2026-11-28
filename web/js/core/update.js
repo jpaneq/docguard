@@ -27,6 +27,7 @@ const Update = {
   async init() {
     const v = await api('version').catch(() => null);
     if (v) $$('[data-role=version]').forEach(el => { el.textContent = 'Versión ' + v.version; });
+    if (v) $$('[data-role=vtag]').forEach(el => { el.textContent = 'v' + v.version; });
     if (!window.pywebview) {  // en Windows pywebview se conecta un instante después de cargar
       await new Promise(res => { window.addEventListener('pywebviewready', res, { once: true }); setTimeout(res, 3000); });
       if (!window.pywebview) return;  // en el navegador no se actualiza

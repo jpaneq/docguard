@@ -35,6 +35,7 @@ import marcas_agua
 import pdfa
 import protect
 import records
+import secure
 import recovery
 import scan
 import signing
@@ -43,7 +44,7 @@ import tracking
 import wand
 
 TOKEN = secrets.token_urlsafe(18)
-NO_LOCK = {"update/auto", "update/check", "update/download", "update/progress", "version", "verify"}
+NO_LOCK = {"vault/get", "update/auto", "update/check", "update/download", "update/progress", "version", "verify"}
 LOCK = threading.RLock()  # PyMuPDF no es seguro entre hilos: una operación a la vez
 DOCS = {}
 RESULTS = {}
@@ -1587,6 +1588,32 @@ def op_certs_delete(req):
     return {}
 
 
+def op_vault_status(req):
+    return secure.status()
+
+
+def op_vault_has(req):
+    return {"has": secure.has(req["key"])}
+
+
+def op_vault_save(req):
+    secure.save(req["key"], req["secret"], req.get("label", ""))
+    return {}
+
+
+def op_vault_get(req):
+    """Devuelve la contraseña guardada tras verificar la identidad (huella / Windows Hello). Va sin bloqueo global."""
+    s = secure.load(req["key"], "Firmar con DocGuard: usar tu contraseña guardada")
+    if s is None:
+        raise ValueError("No hay contraseña guardada.")
+    return {"secret": s}
+
+
+def op_vault_delete(req):
+    secure.delete(req["key"])
+    return {}
+
+
 def op_certinfo(req):
     return signing.cert_info(base64.b64decode(req["p12"]), req.get("password", ""))
 
@@ -1956,7 +1983,7 @@ OPS = {
     "pages/save": op_pages_save, "encrypt": op_encrypt, "decrypt": op_decrypt,
     "compress": op_compress, "totxt": op_totxt, "toimages": op_toimages, "topdf": op_topdf, "sanitize": op_sanitize, "merge": op_merge, "merge_pages": op_merge_pages,
     "edit/state": op_edit_state, "recovery/list": op_recovery_list, "wmark/layer": op_wmark_layer, "recovery/open": op_recovery_open, "recovery/discard": op_recovery_discard, "recovery/clear": op_recovery_clear, "autosave/settings": op_autosave_settings, "comments": op_comments, "edit/words": op_edit_words, "edit/copy_object": op_copy_object, "fonts": op_fonts, "outline": op_outline, "edit/undo": op_undo, "edit/redo": op_redo, "edit/export": op_edit_export,
-    "sigimgs": op_sigimgs, "sigimg/save": op_sigimg_save, "sigimg/update": op_sigimg_update, "certs/list": op_certs_list, "certs/add": op_certs_add, "certs/get": op_certs_get, "certs/rename": op_certs_rename, "certs/delete": op_certs_delete, "sigimg/delete": op_sigimg_delete,
+    "sigimgs": op_sigimgs, "sigimg/save": op_sigimg_save, "sigimg/update": op_sigimg_update, "vault/status": op_vault_status, "vault/has": op_vault_has, "vault/save": op_vault_save, "vault/get": op_vault_get, "vault/delete": op_vault_delete, "certs/list": op_certs_list, "certs/add": op_certs_add, "certs/get": op_certs_get, "certs/rename": op_certs_rename, "certs/delete": op_certs_delete, "sigimg/delete": op_sigimg_delete,
     "sigimg/place": op_place_sigimg, "sigimg/margin": op_sign_margin, "edit/copy": op_copy, "edit/wand": op_wand, "edit/wand_lupa": op_wand_lupa, "edit/wand_png": op_wand_png, "edit/wand_signature": op_wand_signature, "edit/copy_spans": op_copy_spans, "certinfo": op_certinfo, "sign": op_sign, "sign/test": op_sign_test, "sign/batch": op_sign_batch,
     "track/add": op_track_add, "track/check": op_track_check, "track/list": op_track_list, "track/delete": op_track_delete,
     "p11/modules": op_p11_modules, "p11/list": op_p11_list, "p11/login": op_p11_login, "verify": op_verify, "external/open": op_external_open, "external/open_file": op_external_open_file, "update/progress": op_update_progress, "update/auto": op_update_auto, "unlock": op_unlock,

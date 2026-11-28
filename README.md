@@ -233,6 +233,8 @@ Cada módulo se puede trabajar por separado. El servidor expone cada función co
 - `v1.50`: arreglos al pegar y mover imágenes: en páginas giradas, pegar, insertar y mover imágenes las giraba 90°; mover una imagen conserva ahora su orientación aunque esté girada o volteada en el PDF. Al quitar o mover una imagen solo se borra su dibujo del contenido de la página (antes, con una redacción en su centro, se borraban también las imágenes de debajo, como el escaneo de fondo). Lo pegado como imagen, separado o duplicado con la varita queda seleccionado encima, como objeto flotante.
 - `v1.51`: lupa de la varita mágica con selección por color (pipeta; Alt quita ese color), pincel para añadir (solo lo que no es fondo), zoom (botones, ⌘/Ctrl + rueda, ⌘/Ctrl +/−/0) y deshacer/rehacer propios (⌘Z, ⇧⌘Z o Ctrl+Y) que no afectan al documento. Doble clic en una imagen suelta la abre en la lupa, con «Dejar solo lo seleccionado» y «Borrar lo seleccionado»; en recortes flotantes lo borrado queda transparente. La lupa se encoge sola si la ventana no cabe.
 
+- `v1.52`: «Abrir con» entrega el archivo a la copia ya abierta (`integracion.deliver_to_running`) y reconstruye rutas partidas por espacios (`app._file_arg`); registro de arranque `inicio.log`; modo de accesibilidad de color (`web/js/core/access.js`).
+
 ## Publicar una versión nueva
 1. Cambia `VERSION` en `core.py` (por ejemplo `1.18`).
 2. Crea la etiqueta igual y súbela: `git tag v1.18 && git push origin main --tags`.

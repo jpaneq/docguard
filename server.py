@@ -293,6 +293,16 @@ def op_external_open(req):
     return {}
 
 
+def op_external_open_file(req):
+    """Otra copia de DocGuard (doble clic, «Abrir con…») pasa aquí un archivo: se abre en esta ventana."""
+    path = os.path.abspath(req["path"])
+    ok = core.IMAGE_EXTS | core.OFFICE_EXTS | {".pdf", ".doc", ".rtf", ".odt", ".txt", ".html", ".htm"}
+    if not os.path.isfile(path) or core.ext_of(path) not in ok or not EXTERNAL_OPEN:
+        raise ValueError("no se puede abrir")
+    threading.Thread(target=EXTERNAL_OPEN, args=(path,), daemon=True).start()
+    return {}
+
+
 def op_update_auto(req):
     import records
     import updater
@@ -1824,7 +1834,7 @@ OPS = {
     "sigimgs": op_sigimgs, "sigimg/save": op_sigimg_save, "sigimg/delete": op_sigimg_delete,
     "sigimg/place": op_place_sigimg, "sigimg/margin": op_sign_margin, "edit/copy": op_copy, "edit/wand": op_wand, "edit/wand_lupa": op_wand_lupa, "edit/wand_png": op_wand_png, "edit/wand_signature": op_wand_signature, "edit/copy_spans": op_copy_spans, "certinfo": op_certinfo, "sign": op_sign, "sign/test": op_sign_test, "sign/batch": op_sign_batch,
     "track/add": op_track_add, "track/check": op_track_check, "track/list": op_track_list, "track/delete": op_track_delete,
-    "p11/modules": op_p11_modules, "p11/list": op_p11_list, "p11/login": op_p11_login, "verify": op_verify, "external/open": op_external_open, "update/progress": op_update_progress, "update/auto": op_update_auto, "unlock": op_unlock,
+    "p11/modules": op_p11_modules, "p11/list": op_p11_list, "p11/login": op_p11_login, "verify": op_verify, "external/open": op_external_open, "external/open_file": op_external_open_file, "update/progress": op_update_progress, "update/auto": op_update_auto, "unlock": op_unlock,
 }
 for _name in EDIT_OPS:
     OPS["edit/" + _name] = (lambda nm: lambda req: op_edit(req, nm))(_name)

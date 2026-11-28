@@ -312,6 +312,25 @@ def announce_open(url_with_token):
         json.dump({"url": base, "token": tok, "pid": os.getpid()}, f)
 
 
+def deliver_to_running(path):
+    """Si hay otro DocGuard abierto (de este usuario), le pasa el archivo y devuelve True."""
+    import json
+    import urllib.request
+
+    import updater
+    try:
+        with open(_open_file()) as f:
+            info = json.load(f)
+        if int(info["pid"]) == os.getpid() or not updater._alive(int(info["pid"])):
+            return False
+        req = urllib.request.Request(info["url"] + "api/external/open_file", data=json.dumps({"path": path}).encode(),
+                                     headers={"X-Token": info["token"], "Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=4).read()
+        return True
+    except Exception:
+        return False
+
+
 def announce_closed():
     try:
         os.remove(_open_file())

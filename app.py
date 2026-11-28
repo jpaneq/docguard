@@ -669,9 +669,66 @@ def selftest():
     return all(checks.values())
 
 
+_ARG_FAIL = []  # lo que llegó por la línea de órdenes y no se pudo encontrar (se avisa en pantalla)
+
+
+def _log(msg):
+    """Registro de arranque (carpeta de configuración, inicio.log): sirve para ver con qué se abrió DocGuard."""
+    try:
+        import core
+        import time
+        p = os.path.join(core.config_dir(), "inicio.log")
+        if os.path.exists(p) and os.path.getsize(p) > 100_000:
+            os.remove(p)
+        with open(p, "a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} pid={os.getpid()} v{server.core.VERSION} {msg}\n")
+    except Exception:
+        pass
+
+
+def _clean_arg(a):
+    """Quita comillas, convierte file:/// y expande variables (%USERPROFILE%, ~)."""
+    a = a.strip().strip('"').strip("'")
+    if a.lower().startswith("file:"):
+        from urllib.parse import unquote, urlparse
+        a = unquote(urlparse(a).path)
+        if sys.platform == "win32" and len(a) > 2 and a[0] == "/" and a[2] == ":":
+            a = a[1:]
+    return os.path.expandvars(os.path.expanduser(a))
+
+
 def _file_arg():
-    """Archivo con el que se ha abierto DocGuard (doble clic, «Abrir con…»), o None."""
-    return next((os.path.abspath(a) for a in sys.argv[1:] if not a.startswith("-") and os.path.isfile(a)), None)
+    """Archivo con el que se ha abierto DocGuard (doble clic, «Abrir con…»), o None.
+    Windows parte en varios argumentos una ruta con espacios si la asociación de archivos no la entrecomilla
+    («C:\\Mis documentos\\a.pdf» llegaba como dos trozos y DocGuard se abría en Inicio): se vuelven a juntar."""
+    args = [a for a in sys.argv[1:] if not a.startswith("-")]
+    for a in args:
+        c = _clean_arg(a)
+        if os.path.isfile(c):
+            return os.path.abspath(c)
+    for i in range(len(args)):
+        for j in range(len(args), i + 1, -1):
+            c = _clean_arg(" ".join(args[i:j]))
+            if os.path.isfile(c):
+                return os.path.abspath(c)
+    if args:
+        _ARG_FAIL.append(" ".join(args))
+    return None
+
+
+def _raise_window(win):
+    """Trae la ventana al frente (si estaba minimizada, la restaura) cuando llega un archivo de otra copia."""
+    try:
+        win.show()
+        if sys.platform == "win32":
+            import ctypes
+            hwnd = int(win.native.Handle.ToInt64())
+            u32 = ctypes.windll.user32
+            if u32.IsIconic(hwnd):
+                u32.ShowWindow(hwnd, 9)  # SW_RESTORE
+            u32.SetForegroundWindow(hwnd)
+    except Exception:
+        pass
 
 
 def _load_doc(path):
@@ -703,6 +760,7 @@ def _open_in_window(win, path):
             convert.document_to_pdf(path, pdf)
             path = pdf
         info = _load_doc(path)
+        _raise_window(win)
         win.evaluate_js(f"showTool('library'); Library.openDoc({json.dumps(info)});")
     except Exception as ex:
         win.evaluate_js(f"toast({json.dumps('No se pudo abrir ' + os.path.basename(path) + ': ' + str(ex))}, 'err');")
@@ -761,8 +819,17 @@ def main():
                     pass
             os._exit(0 if ok else 1)
         sys.exit(0 if selftest() else 1)
-    url, httpd = server.start()
     path = _file_arg()
+    _log(f"inicio argv={sys.argv[1:]} archivo={path} sin_encontrar={_ARG_FAIL}")
+    if path and "--browser" not in sys.argv and "--nuevo" not in sys.argv:
+        try:  # ya hay un DocGuard abierto: el archivo se abre ahí (como hace Word) en vez de lanzar otra copia
+            import integracion
+            if integracion.deliver_to_running(path):
+                _log("entregado a la copia abierta")
+                return
+        except Exception as ex:
+            _log(f"no se pudo entregar: {ex!r}")
+    url, httpd = server.start()
     if "--browser" not in sys.argv:
         try:
             if sys.platform == "win32":
@@ -785,6 +852,14 @@ def main():
                     except Exception:
                         first_url = None  # si falla, se intenta como siempre al cargar (y se avisa)
             win = make_window(maximized=True, url=first_url)
+            if _ARG_FAIL:
+                import json as _json
+                bad = _json.dumps("No se encontró el archivo con el que se abrió DocGuard: " + _ARG_FAIL[0])
+
+                def warn():
+                    win.events.loaded -= warn
+                    win.evaluate_js(f"toast({bad}, 'err', [], 9000);")
+                win.events.loaded += warn
             import integracion
             server.EXTERNAL_OPEN = lambda p: _open_in_window(win, p)
             try:

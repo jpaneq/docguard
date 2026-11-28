@@ -86,7 +86,7 @@ const TOOL_GROUPS = [
 const HOME_FAVS = ['edit', 'sign', 'watermark', 'scanner', 'merge', 'redact'];
 
 const plain = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
-const tcolor = name => `--c:${TOOL_META[name].c}`;
+const tcolor = name => `--c:${typeof Access !== 'undefined' ? Access.toolColor(name, TOOL_META[name].c) : TOOL_META[name].c}`;
 
 const Shell = {
   view: 'home',
@@ -176,7 +176,7 @@ const Shell = {
         h('p', {}, h('span', { innerHTML: uiIcon('lock', 15) }), ' Todo se procesa en tu equipo. Ningún archivo sale de él.')),
       drop,
       h('h3', { class: 'hm-h' }, 'Tus herramientas'),
-      h('div', { class: 'hm-favs' }, HOME_FAVS.map(t => h('div', { class: 'hm-fav', style: tcolor(t), tabindex: 0, role: 'button',
+      h('div', { class: 'hm-favs' }, HOME_FAVS.map(t => h('div', { class: 'hm-fav', 'data-tool': t, style: tcolor(t), tabindex: 0, role: 'button',
         onclick: () => showTool(t), onkeydown: e => { if (e.key === 'Enter') showTool(t); } },
       h('div', { class: 'hm-fav-ic', innerHTML: toolIcon(t, 34, 1.15) }),
       h('div', {}, h('b', {}, TOOL_META[t].label), h('small', {}, TOOL_META[t].d))))),

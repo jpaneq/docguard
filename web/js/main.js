@@ -80,6 +80,7 @@ function init() {
   } else showTool('home');
   Sigs.load();
   Tabs.init();
+  Access.init();
   Update.init();
   setTimeout(() => Recovery.check(), 1500);
   StatusIcons.notice();

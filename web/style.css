@@ -846,3 +846,15 @@ body.dragging-sort, body.dragging-sort * { cursor: grabbing !important; user-sel
 .lib-page.hit { outline: 3px solid #f0a500; box-shadow: 0 0 0 3px rgba(255, 190, 0, .35); }
 .lib-page .hc { background: #ff9d00 !important; color: #000 !important; font-weight: 800; }
 .lib-doc .badge { background: #ffe24a !important; color: #000 !important; font-weight: 700; }
+
+/* Ventana flotante de una coincidencia */
+.hover-win { position: fixed; z-index: 90; background: var(--canvas); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 40px rgba(0, 0, 0, .35); display: flex; flex-direction: column; overflow: hidden; animation: rin .12s ease-out; }
+.hw-head { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--panel); border-bottom: 1px solid var(--line); font-size: 12px; }
+.hw-head b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hw-head button { border: 0; background: none; padding: 0 5px; font-size: 13px; opacity: .6; }
+.hw-head button:hover, .hw-head .hw-pin.on { opacity: 1; }
+.hw-info { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.hw-scroll { flex: 1; overflow: auto; padding: 10px 14px 20px; }
+.hw-page { position: relative; margin: 0 auto 12px; background: #fff; box-shadow: var(--shadow); }
+.hw-page img { width: 100%; height: 100%; display: block; }
+.hw-page .hw-n { position: absolute; top: 4px; left: 6px; font-size: 10px; color: #667; z-index: 1; }

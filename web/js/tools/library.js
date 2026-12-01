@@ -29,6 +29,11 @@ const Library = {
       if (e.key === 'Escape') { term.value = ''; this.search(''); }
     });
     $('[data-k=only]', this.root).onchange = () => this.render();
+    // Vista flotante: se recuerda si estaba activada o no entre una sesión y otra
+    this.hoverOn = true;
+    const hv = $('[data-k=hover]', this.root);
+    hv.onchange = () => { this.hoverOn = hv.checked; if (!hv.checked) this.hoverClose(true); api('ui', { set: { hoverPreview: hv.checked } }).catch(() => {}); };
+    api('ui', {}).then(ui => { if (ui.hoverPreview === false) { this.hoverOn = false; hv.checked = false; } }).catch(() => {});
     // Buscador dentro del documento abierto: Intro siguiente, Mayús+Intro anterior, Esc borra y cierra
     const rterm = $('[data-k=rterm]', this.root);
     rterm.addEventListener('keydown', async e => {
@@ -79,12 +84,9 @@ const Library = {
     const before = this.docs.length;
     busy(true, 'Abriendo…');
     try {
-      for (const f of files) {
-        try {
-          const info = await uploadFile(f);
-          if (!info.pages.length || info.encrypted) toast(`${info.name}: no se puede mostrar (con contraseña o formato no admitido).`, 'err');
-          else this.docs.push(info);
-        } catch (e) { toast(e.message, 'err'); }
+      for (const info of await uploadMany(files)) {
+        if (!info.pages.length || info.encrypted) toast(`${info.name}: no se puede mostrar (con contraseña o formato no admitido).`, 'err');
+        else this.docs.push(info);
       }
     } finally { busy(false); }
     this.render();
@@ -113,8 +115,10 @@ const Library = {
       d.pages.forEach((_, n) => {
         if (only && !hitPages.has(n)) return;
         const c = hitPages.get(n);
-        strip.append(h('div', { class: 'lib-page' + (c ? ' hit' : ''), title: `Página ${n + 1}`, onclick: () => this.openReader(d, n) },
-          h('img', { src: pageUrl(d.id, n, 0.25), loading: 'lazy', alt: '' }), c ? h('span', { class: 'hc' }, c) : null, h('div', {}, n + 1)));
+        const cell = h('div', { class: 'lib-page' + (c ? ' hit' : ''), title: `Página ${n + 1}`, onclick: () => { this.hoverClose(true); this.openReader(d, n); } },
+          h('img', { src: pageUrl(d.id, n, 0.25), loading: 'lazy', alt: '' }), c ? h('span', { class: 'hc' }, c) : null, h('div', {}, n + 1));
+        if (c) this.hoverBind(cell, d, n);
+        strip.append(cell);
       });
       list.append(h('div', { class: 'lib-doc' + (this.res && !count ? ' nohit' : '') },
         h('div', { class: 'lib-head' }, h('b', { title: d.name }, d.name), h('small', {}, `${d.pages.length} pág.`),
@@ -145,7 +149,8 @@ const Library = {
       if (!d) continue;
       box.append(h('div', { class: 'res-doc' }, `${d.name} (${hd.pages.reduce((a, p) => a + (p.count ?? p.rects.length), 0)})`));
       for (const p of hd.pages) {
-        const el = h('div', { class: 'res', onclick: () => this.openReader(d, p.n) }, h('b', {}, `Pág. ${p.n + 1} · `));
+        const el = h('div', { class: 'res', onclick: () => { this.hoverClose(true); this.openReader(d, p.n); } }, h('b', {}, `Pág. ${p.n + 1} · `));
+        this.hoverBind(el, d, p.n);
         const span = h('span');
         span.innerHTML = esc(p.snippet).replace(/\x01/g, '<mark>').replace(/\x02/g, '</mark>');
         el.append(span);
@@ -159,6 +164,70 @@ const Library = {
     this.res = await run('Buscando en todos los PDFs…', () => api('search_many', { ids: this.docs.map(d => d.id), term, ...SearchOpts.get() }));
     this.render();
     if (!$('.reader', this.root).hidden) { this.readerHits(); this.drawHits(); }
+  },
+
+  /* ---- vista flotante de una coincidencia ---- */
+  hoverBind(el, d, n) {
+    let t = 0;
+    el.addEventListener('mouseenter', () => {
+      if (!this.hoverOn || !$('.reader', this.root).hidden) return;
+      clearTimeout(this._hOut);
+      t = setTimeout(() => this.hoverOpen(d, n, el), 220);  // un instante, para que no salte al cruzar el ratón
+    });
+    el.addEventListener('mouseleave', () => { clearTimeout(t); this.hoverLater(); });
+  },
+  hoverLater() { clearTimeout(this._hOut); this._hOut = setTimeout(() => this.hoverClose(false), 450); },
+  hoverClose(force) {
+    clearTimeout(this._hOut);
+    if (!this.hov || (this.hov.pinned && !force)) return;
+    this.hov.el.remove();
+    this.hov = null;
+  },
+  /** Ventana flotante con el PDF en esa página: se puede subir y bajar para leer las anteriores y las siguientes.
+   *  Los resultados de la búsqueda van resaltados. 📌 la deja fija. */
+  hoverOpen(d, n, anchor) {
+    if (this.hov?.pinned) return;
+    this.hoverClose(true);
+    const W = Math.min(480, innerWidth - 40), H = Math.min(innerHeight - 60, 680);
+    const pw = d.pages[n]?.[0] || 595, zoom = (W - 28) / pw;
+    const hd = this.hitsOf(d.id), hitsBy = new Map((hd?.pages || []).map(p => [p.n, p.rects]));
+    const scroll = h('div', { class: 'hw-scroll' });
+    const pages = d.pages.map(([w, hh], i) => {
+      const wrap = h('div', { class: 'hw-page', 'data-n': i, style: `width:${w * zoom}px;height:${hh * zoom}px` }, h('span', { class: 'hw-n' }, i + 1));
+      (hitsBy.get(i) || []).forEach(r => {
+        const b = h('div', { class: 'bx hit', style: `left:${r[0] * zoom}px;top:${r[1] * zoom}px;width:${(r[2] - r[0]) * zoom}px;height:${(r[3] - r[1]) * zoom}px` });
+        wrap.append(b);
+      });
+      scroll.append(wrap);
+      return wrap;
+    });
+    const info = h('span', { class: 'hw-info' }, `Pág. ${n + 1} / ${d.pages.length}`);
+    const pin = h('button', { class: 'hw-pin', title: 'Dejar fija esta ventana', onclick: () => { this.hov.pinned = !this.hov.pinned; pin.classList.toggle('on', this.hov.pinned); } }, '📌');
+    const el = h('div', { class: 'hover-win', style: `width:${W}px;height:${H}px` },
+      h('div', { class: 'hw-head' }, h('b', { title: d.name }, d.name), info, pin,
+        h('button', { title: 'Cerrar', onclick: () => this.hoverClose(true) }, '✕')),
+      scroll);
+    const r = anchor.getBoundingClientRect();
+    const left = r.right + 14 + W <= innerWidth ? r.right + 14 : Math.max(8, r.left - W - 14);
+    Object.assign(el.style, { left: left + 'px', top: Math.max(8, Math.min(r.top - 30, innerHeight - H - 8)) + 'px' });
+    el.addEventListener('mouseenter', () => clearTimeout(this._hOut));
+    el.addEventListener('mouseleave', () => this.hoverLater());
+    document.body.append(el);
+    this.hov = { el, pinned: false };
+    // las imágenes se piden al acercarse; la ventana empieza en la página de la coincidencia
+    const io = new IntersectionObserver(es => es.forEach(e => {
+      if (!e.isIntersecting) return;
+      const wrap = e.target, i = +wrap.dataset.n;
+      if (!wrap.querySelector('img')) wrap.prepend(h('img', { src: pageUrl(d.id, i, Math.min(2.5, zoom * (devicePixelRatio || 1) * 1.0)), alt: '', draggable: false }));
+    }), { root: scroll, rootMargin: '600px 0px' });
+    pages.forEach(p => io.observe(p));
+    scroll.scrollTop = pages[n].offsetTop - 8;
+    scroll.addEventListener('scroll', () => {
+      const mid = scroll.scrollTop + scroll.clientHeight / 3;
+      let cur = 0;
+      pages.forEach((p, i) => { if (p.offsetTop <= mid) cur = i; });
+      info.textContent = `Pág. ${cur + 1} / ${d.pages.length}`;
+    });
   },
 
   /* ---- lector ---- */

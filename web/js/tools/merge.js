@@ -60,9 +60,7 @@ const Merge = {
     const infos = [];
     busy(true, 'Abriendo…');
     try {
-      for (const f of files) {
-        try { infos.push(await uploadFile(f)); } catch (e) { toast(e.message, 'err'); }
-      }
+      infos.push(...await uploadMany(files));
     } finally { busy(false); }
     const bad = infos.filter(i => !i.pages.length || i.encrypted);
     if (bad.length) toast(`No se pueden unir: ${bad.map(b => b.name).join(', ')} (con contraseña o formato no admitido).`, 'err');

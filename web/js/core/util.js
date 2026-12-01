@@ -43,13 +43,40 @@ async function api(op, payload) {
   return b;
 }
 
-async function uploadFile(file) {
+/** Sube un archivo al servidor y devuelve su información (sin pedir contraseña). En la aplicación de escritorio,
+ *  un archivo arrastrado trae su ruta: se abre directamente desde el disco, sin pasarlo por el navegador. */
+async function uploadFileRaw(file) {
+  const path = file.pywebviewFullPath;
+  if (path && /\.(pdf|png|jpe?g|bmp|tiff?|webp|gif)$/i.test(path)) {
+    try { return await api('fs/open', { path }); } catch (e) { /* si no se puede por ruta, se sube */ }
+  }
   const r = await fetch('/api/open', {
     method: 'POST', headers: { 'X-Token': TOKEN, 'X-Filename': encodeURIComponent(file.name) }, body: file,
   });
   const j = await r.json();
   if (!r.ok) throw new Error(`${file.name}: ${j.error}`);
-  return unlockInfo(j);
+  return j;
+}
+async function uploadFile(file) { return unlockInfo(await uploadFileRaw(file)); }
+
+/** Abre muchos archivos a la vez (4 en paralelo) mostrando el avance. Devuelve las informaciones, en el mismo
+ *  orden que los archivos; los que fallan se avisan y se omiten. Las contraseñas se piden una a una al final. */
+async function uploadMany(files, label = 'Abriendo') {
+  const total = files.length, out = new Array(total);
+  if (total <= 1) { const r = []; for (const f of files) { try { r.push(await uploadFile(f)); } catch (e) { toast(e.message, 'err'); } } return r; }
+  let next = 0, done = 0;
+  const worker = async () => {
+    while (next < total) {
+      const i = next++;
+      busyText(`${label}… ${done} de ${total} · ${files[i].name}`);
+      try { out[i] = await uploadFileRaw(files[i]); } catch (e) { toast(e.message, 'err'); }
+      busyText(`${label}… ${++done} de ${total}`);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(4, total) }, worker));
+  const infos = [];
+  for (const info of out) if (info) infos.push(await unlockInfo(info));
+  return infos;
 }
 
 /** Si el PDF tiene contraseña, la pide (hasta acertar o cancelar) y devuelve el documento ya abierto. */

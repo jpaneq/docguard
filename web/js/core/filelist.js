@@ -20,9 +20,7 @@ class FileList {
     const infos = [];
     busy(true, 'Abriendo…');
     try {
-      for (const f of files) {
-        try { infos.push(await uploadFile(f)); } catch (e) { toast(e.message, 'err'); }
-      }
+      infos.push(...await uploadMany(files));
     } finally { busy(false); }
     this.items = this.multiple ? this.items.concat(infos) : infos;
     if (!this.multiple || this.items.length === infos.length) this.cur = 0;

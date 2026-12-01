@@ -100,6 +100,7 @@ const Edit = {
       if (e.key === 'Enter') { e.preventDefault(); if (find.value.trim() !== this.findTerm) this.find(find.value.trim()); else this.findStep(e.shiftKey ? -1 : 1); }
       if (e.key === 'Escape') { find.value = ''; this.find(''); find.blur(); }
     });
+    $('[data-role=sopt-e]', this.root).replaceWith(SearchOpts.button(() => { if (this.findTerm) this.find(this.findTerm); }));
     act('findnext', () => this.findStep(1));
     act('findprev', () => this.findStep(-1));
     act('share', () => shareDoc(this.info, $('[data-act=share]', this.root)));
@@ -184,7 +185,7 @@ const Edit = {
     this.hits = [];
     this.hitIdx = -1;
     if (term && this.info) {
-      const r = await run('Buscando…', () => api('search', { id: this.info.id, term }));
+      const r = await run('Buscando…', () => api('search', { id: this.info.id, term, ...SearchOpts.get() }));
       for (const hit of r?.hits || []) for (const rect of hit.rects) this.hits.push({ n: hit.n, r: rect });
     }
     $('.findcount', this.root).textContent = term ? (this.hits.length ? '' : '0') : '';

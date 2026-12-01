@@ -247,6 +247,8 @@ Cada módulo se puede trabajar por separado. El servidor expone cada función co
 
 - `v1.58`: firmar con certificados del Llavero de macOS y del almacén de Windows sin exportarlos (`oskeys.py`: Security.framework / PowerShell+.NET; `signing.os_signer`).
 
+- `v1.59`: búsqueda avanzada (`textsearch.py`: frase exacta / alguna palabra / todas; palabra completa, mayúsculas, acentos), lector con hasta 3 PDF lado a lado y resaltado reforzado con marcas en el borde.
+
 ## Publicar una versión nueva
 1. Cambia `VERSION` en `core.py` (por ejemplo `1.18`).
 2. Crea la etiqueta igual y súbela: `git tag v1.18 && git push origin main --tags`.

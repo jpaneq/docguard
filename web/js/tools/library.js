@@ -3,6 +3,8 @@
 // que se abre por encima al pinchar en una página.
 
 const Library = {
+  /** Visor del panel activo del lector (el que se está leyendo o el último pulsado). */
+  get viewer() { return this.active ? this.active.viewer : null; },
   init() {
     this.root = $('#tool-library');
     this.docs = [];          // infos de los documentos abiertos
@@ -18,6 +20,9 @@ const Library = {
     act('redit', () => { const d = this.reading; this.closeReader(); showTool('edit'); Edit.loadInfo(d); });
     dropTarget($('.lib-list', this.root), f => this.add(f));
     const term = $('[data-k=term]', this.root);
+    const rerun = () => { if (this.term) this.search(this.term); };
+    $('[data-role=sopt]', this.root).replaceWith(SearchOpts.button(rerun));
+    $('[data-role=sopt-r]', this.root).replaceWith(SearchOpts.button(rerun));
     term.addEventListener('keydown', e => {
       e.stopPropagation();
       if (e.key === 'Enter') this.search(term.value.trim());
@@ -52,20 +57,11 @@ const Library = {
     });
     act('rrotl', () => this.rotate(-90));
     act('rrotr', () => this.rotate(90));
-    this.viewer = new ContViewer($('.reader-host', this.root), { keepOverlays: true, firstClickActivates: false });
-    this.viewer.fitPage = true;  // «Ajustar» muestra la hoja entera
-    // Girar y cerrar van en la barra del visor (junto a páginas, zoom e imprimir); la barra de
-    // arriba del lector solo aparece al buscar (coincidencias y ▲ ▼)
-    const ib = (ic, title, fn) => h('button', { class: 'vb-ic', title, innerHTML: uiIcon(ic, 16), onclick: fn });
-    this.viewer.bar.append(h('span', { class: 'vsep' }),
-      ib('search', 'Buscar en el documento (⌘F)', () => this.openFind()),
-      ib('share', 'Compartir (AirDrop, correo, Mensajes…)', e => shareDoc(this.reading, e.currentTarget)),
-      ib('rotl', 'Girar a la izquierda (todas las páginas; ⌘Z para deshacer)', () => this.rotate(-90)),
-      ib('rotr', 'Girar a la derecha (todas las páginas; ⌘Z para deshacer)', () => this.rotate(90)),
-      h('span', { class: 'vsep' }),
-      ib('close', 'Cerrar y volver a la lista (Esc)', () => this.closeReader()));
-    this.viewer.onrender = () => { this.drawHits(); this.textLayers(); };
-    this.viewer.el.addEventListener('scroll', () => { clearTimeout(this._tl); this._tl = setTimeout(() => this.textLayers(), 120); });
+    // El lector tiene uno, dos o tres paneles (un PDF cada uno), todos con el mismo buscador
+    this.panes = []; this.active = null;
+    this.paneBox = h('div', { class: 'reader-panes' });
+    $('.reader-host', this.root).append(this.paneBox);
+    act('split', () => this.splitDialog());
     makeResizable($('.lib-results', this.root), 'left', 'lib', 220, 620);
   },
   loadInfo(info) { if (!this.docs.some(d => d.id === info.id)) { this.docs.push(info); this.render(); } },
@@ -110,7 +106,7 @@ const Library = {
     const only = $('[data-k=only]', this.root).checked && this.res;
     for (const d of this.docs) {
       const hd = this.hitsOf(d.id);
-      const hitPages = new Map((hd?.pages || []).map(p => [p.n, p.rects.length]));
+      const hitPages = new Map((hd?.pages || []).map(p => [p.n, p.count ?? p.rects.length]));
       const count = [...hitPages.values()].reduce((a, b) => a + b, 0);
       if (only && !count) continue;
       const strip = h('div', { class: 'lib-strip' });
@@ -136,18 +132,22 @@ const Library = {
     box.append(h('h3', {}, 'Resultados'));
     $('.findcount', this.root).textContent = this.res ? `${this.res.total}` : '';
     if (!this.res) { box.append(h('p', { class: 'muted' }, 'Escribe un término y pulsa Intro. Se busca en todos los PDFs abiertos.')); return; }
-    if (!this.res.total) { box.append(h('p', {}, `No se ha encontrado «${this.term}».`)); return; }
+    if (!this.res.total) {
+      const m = SearchOpts.state.mode;
+      box.append(h('p', {}, `No se ha encontrado ${m === 'any' ? 'ninguna de las palabras de' : m === 'all' ? 'una página con todas las palabras de' : ''} «${this.term}».`),
+        SearchOpts.summary() ? h('p', { class: 'muted' }, 'Búsqueda con opciones: ' + SearchOpts.summary() + '.') : null);
+      return;
+    }
     const esc = t => t.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
-    const re = new RegExp(this.term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
     for (const hd of this.res.docs) {
       if (!hd.pages.length) continue;
       const d = this.docs.find(x => x.id === hd.id);
       if (!d) continue;
-      box.append(h('div', { class: 'res-doc' }, `${d.name} (${hd.pages.reduce((a, p) => a + p.rects.length, 0)})`));
+      box.append(h('div', { class: 'res-doc' }, `${d.name} (${hd.pages.reduce((a, p) => a + (p.count ?? p.rects.length), 0)})`));
       for (const p of hd.pages) {
         const el = h('div', { class: 'res', onclick: () => this.openReader(d, p.n) }, h('b', {}, `Pág. ${p.n + 1} · `));
         const span = h('span');
-        span.innerHTML = esc(p.snippet).replace(re, m => `<mark>${m}</mark>`);
+        span.innerHTML = esc(p.snippet).replace(/\x01/g, '<mark>').replace(/\x02/g, '</mark>');
         el.append(span);
         box.append(el);
       }
@@ -156,29 +156,112 @@ const Library = {
   async search(term) {
     this.term = term;
     if (!term || !this.docs.length) { this.res = null; this.render(); return; }
-    this.res = await run('Buscando en todos los PDFs…', () => api('search_many', { ids: this.docs.map(d => d.id), term }));
+    this.res = await run('Buscando en todos los PDFs…', () => api('search_many', { ids: this.docs.map(d => d.id), term, ...SearchOpts.get() }));
     this.render();
     if (!$('.reader', this.root).hidden) { this.readerHits(); this.drawHits(); }
   },
 
   /* ---- lector ---- */
-  openReader(d, n) {
-    this.reading = d;
-    const r = $('.reader', this.root);
-    r.hidden = false;
-    $('.reader-name', this.root).textContent = d.name;
-    updateTitle(d.name);
-    this.viewer.load(d);
-    this.showSignatures(d);
+  openReader(d, n) { this.openPanes([d], n); },
+  /** Abre el lector con uno, dos o tres PDF lado a lado. La búsqueda se hace en todos a la vez. */
+  openPanes(docs, n = 0) {
+    this.destroyPanes();
+    $('.reader', this.root).hidden = false;
+    docs = docs.slice(0, 3);
+    this.paneBox.dataset.n = docs.length;
+    docs.forEach(d => this.panes.push(this.makePane(d)));
+    this.setActive(this.panes[0], true);
+    this.panes.forEach(p => p.viewer.load(p.d));
     this.readerHits();
     requestAnimationFrame(() => {
-      this.viewer.fit();
-      this.viewer.go(n);
-      const k = this.hits.findIndex(x => x.n === n);
+      this.panes.forEach((p, i) => {
+        p.viewer.fit();
+        const first = p.hits.length ? p.hits[0].n : 0;
+        p.viewer.go(i === 0 ? n : first);
+      });
+      const k = this.hits.findIndex(x => x.pane === this.panes[0] && x.n === n);
       if (k >= 0) this.showHit(k); else this.drawHits();
     });
   },
-  closeReader() { this.closeFind(false); $('.reader', this.root).hidden = true; this.reading = null; updateTitle(); },
+  /** Un panel del lector: cabecera con el nombre y el número de coincidencias + su propio visor. */
+  makePane(d) {
+    const host = h('div', { class: 'viewer-host pane' });
+    const pane = { d, host, hits: [] };
+    pane.head = h('div', { class: 'pane-head' }, h('b', { title: d.name }, d.name), h('span', { class: 'pane-hits' }),
+      h('button', { class: 'pane-x', title: 'Quitar este PDF de la pantalla', onclick: e => { e.stopPropagation(); this.closePane(pane); } }, '✕'));
+    host.append(pane.head);
+    this.paneBox.append(host);
+    const v = pane.viewer = new ContViewer(host, { keepOverlays: true, firstClickActivates: false });
+    v.fitPage = true;  // «Ajustar» muestra la hoja entera
+    const ib = (ic, title, fn) => h('button', { class: 'vb-ic', title, innerHTML: uiIcon(ic, 16), onclick: fn });
+    v.bar.append(h('span', { class: 'vsep' }),
+      ib('search', 'Buscar en todos los PDF de la pantalla (⌘F)', () => this.openFind()),
+      ib('share', 'Compartir (AirDrop, correo, Mensajes…)', e => shareDoc(pane.d, e.currentTarget)),
+      ib('rotl', 'Girar a la izquierda (todas las páginas; ⌘Z para deshacer)', () => { this.setActive(pane); this.rotate(-90); }),
+      ib('rotr', 'Girar a la derecha (todas las páginas; ⌘Z para deshacer)', () => { this.setActive(pane); this.rotate(90); }),
+      h('span', { class: 'vsep' }),
+      ib('columns', 'Ver dos o tres PDF a la vez, lado a lado', () => this.splitDialog()),
+      ib('close', 'Cerrar y volver a la lista (Esc)', () => this.closeReader()));
+    v.onrender = () => { this.drawHits(); this.textLayers(pane); };
+    v.el.addEventListener('scroll', () => { clearTimeout(pane._tl); pane._tl = setTimeout(() => this.textLayers(pane), 120); });
+    host.addEventListener('mousedown', () => this.setActive(pane), true);
+    return pane;
+  },
+  /** El panel sobre el que se actúa (girar, deshacer, firmas…): el último pulsado o donde está la coincidencia actual. */
+  setActive(pane, force = false) {
+    if (!pane || (this.active === pane && !force)) return;
+    this.active = pane;
+    this.reading = pane.d;
+    this.panes.forEach(p => p.host.classList.toggle('active', p === pane));
+    $('.reader-name', this.root).textContent = this.panes.length > 1 ? this.panes.map(p => p.d.name).join('  ·  ') : pane.d.name;
+    updateTitle(pane.d.name);
+    this.showSignatures(pane.d);
+  },
+  destroyPanes() {
+    this.panes.forEach(p => p.host.remove());
+    this.panes = []; this.active = null;
+  },
+  closePane(pane) {
+    if (this.panes.length <= 1) return this.closeReader();
+    pane.host.remove();
+    this.panes = this.panes.filter(p => p !== pane);
+    this.paneBox.dataset.n = this.panes.length;
+    if (this.active === pane) this.setActive(this.panes[0], true);
+    else $('.reader-name', this.root).textContent = this.panes.length > 1 ? this.panes.map(p => p.d.name).join('  ·  ') : this.panes[0].d.name;
+    this.readerHits();
+    requestAnimationFrame(() => { this.panes.forEach(p => p.viewer.fit()); this.drawHits(); });
+  },
+  /** Elegir qué PDF ver juntos (2 o 3) entre los abiertos, o añadir otro. */
+  splitDialog() {
+    if (!this.docs.length) return toast('Añade primero los PDF que quieras ver juntos.', 'err');
+    const chosen = new Set(this.panes.length ? this.panes.map(p => p.d.id) : this.docs.slice(0, 2).map(d => d.id));
+    const list = h('div', { class: 'split-list' });
+    const draw = () => {
+      list.replaceChildren(...this.docs.map(d => h('label', { class: 'cert-opt' },
+        h('input', { type: 'checkbox', checked: chosen.has(d.id), onchange: e => {
+          if (e.target.checked && chosen.size >= 3) { e.target.checked = false; return toast('Se pueden ver hasta 3 PDF a la vez.', '', [], 2500); }
+          e.target.checked ? chosen.add(d.id) : chosen.delete(d.id);
+        } }),
+        h('div', {}, h('b', {}, d.name), h('small', { class: 'muted' }, `${d.pages.length} pág.`)))));
+    };
+    draw();
+    modal({
+      title: 'Ver varios PDF a la vez',
+      body: h('div', {}, h('p', { class: 'muted' }, 'Elige 2 o 3. Se ven lado a lado y la búsqueda (⌘F) los recorre todos a la vez, resaltando lo encontrado en cada uno.'), list,
+        h('button', { onclick: async () => {
+          const before = this.docs.length;
+          await this.add(await pickFiles(ACCEPT_DOCS, true));
+          this.docs.slice(before).forEach(d => { if (chosen.size < 3) chosen.add(d.id); });
+          draw();
+        } }, '＋ Añadir otro PDF…')),
+      actions: [{ label: 'Cancelar' }, { label: 'Ver juntos', primary: true, fn: () => {
+        const docs = this.docs.filter(d => chosen.has(d.id));
+        if (!docs.length) { toast('Marca al menos un PDF.', 'err'); return false; }
+        this.openPanes(docs, 0);
+      } }],
+    });
+  },
+  closeReader() { this.closeFind(false); $('.reader', this.root).hidden = true; this.destroyPanes(); this.reading = null; updateTitle(); },
   openFind() {
     const r = $('.reader', this.root), inp = $('[data-k=rterm]', this.root);
     r.classList.add('finding');
@@ -217,9 +300,17 @@ const Library = {
     try { sigs = (await api('verify', { id: d.id, online: true })).signatures; } catch (e) { /* sin conexión */ }
     paint(sigs, false);
   },
+  /** Coincidencias de todos los PDF de la pantalla, en orden (de izquierda a derecha y de arriba abajo). */
   readerHits() {
-    const hd = this.reading && this.hitsOf(this.reading.id);
-    this.hits = (hd?.pages || []).flatMap(p => p.rects.map(r => ({ n: p.n, r })));
+    this.hits = [];
+    for (const p of this.panes) {
+      const hd = this.hitsOf(p.d.id);
+      p.hits = (hd?.pages || []).flatMap(pg => pg.rects.map(r => ({ pane: p, n: pg.n, r })));
+      this.hits.push(...p.hits);
+      const badge = $('.pane-hits', p.head);
+      badge.textContent = this.term ? (p.hits.length ? `${p.hits.length} coincidencia(s)` : 'sin coincidencias') : '';
+      badge.classList.toggle('none', !!this.term && !p.hits.length);
+    }
     this.hitIdx = -1;
     $('.reader-count', this.root).textContent = this.hits.length ? `${this.hits.length} coincidencia(s)` : (this.term ? 'Sin coincidencias' : '');
     $('.reader', this.root).classList.toggle('has-hits', this.hits.length > 0);
@@ -227,7 +318,8 @@ const Library = {
   showHit(k) {
     this.hitIdx = k;
     const hit = this.hits[k];
-    const v = this.viewer;
+    this.setActive(hit.pane);
+    const v = hit.pane.viewer;
     v.go(hit.n);
     v.el.scrollTop = v.pages[hit.n].wrap.offsetTop + hit.r[1] * v.zoom - v.el.clientHeight / 3;
     $('.reader-count', this.root).textContent = `${k + 1} / ${this.hits.length}`;
@@ -267,8 +359,9 @@ const Library = {
   },
   /** Capa de texto invisible sobre las páginas del lector, para seleccionar y copiar (⌘C) como en un
    *  lector de PDF. Se crea para las páginas cercanas a la vista y se escala con el zoom. */
-  textLayers() {
-    const v = this.viewer, d = this.reading;
+  textLayers(pane = this.active) {
+    if (!pane) return;
+    const v = pane.viewer, d = pane.d;
     if (!v.pages || !d) return;
     const top = v.el.scrollTop - 600, bottom = v.el.scrollTop + v.el.clientHeight + 600;
     v.pages.forEach((p, i) => {
@@ -280,7 +373,7 @@ const Library = {
       tl = h('div', { class: 'textlayer' });
       Object.assign(tl.style, { width: pw + 'px', height: ph + 'px', transform: `scale(${p.wrap.clientWidth / pw})` });
       p.wrap.append(tl);
-      api('edit/words', { id: d.id, n: i }).then(r => { if (this.reading?.id === d.id) this.fillText(tl, r.words, r.rotation || 0); }).catch(() => {});
+      api('edit/words', { id: d.id, n: i }).then(r => { if (this.panes.includes(pane)) this.fillText(tl, r.words, r.rotation || 0); }).catch(() => {});
     });
   },
   fillText(tl, words, rot = 0) {
@@ -303,13 +396,33 @@ const Library = {
     });
     tl.append(frag);
   },
+  /** Resalta lo encontrado en cada PDF: recuadros amarillos, el actual en naranja, y marcas en el borde de cada
+   *  panel (como en un navegador) para ver de un vistazo dónde hay resultados y saltar a ellos. */
   drawHits() {
-    const v = this.viewer;
-    if (!v.pages) return;
-    v.pages.forEach(p => p.ov.replaceChildren());
+    for (const p of this.panes) {
+      const v = p.viewer;
+      if (!v.pages) continue;
+      v.pages.forEach(pg => pg.ov.replaceChildren());
+      p.host.querySelector('.hit-ticks')?.remove();
+    }
     (this.hits || []).forEach((hit, i) => {
-      const ov = v.pageOv(hit.n);
-      if (ov) v.box(hit.r, 'hit' + (i === this.hitIdx ? ' cur' : ''), ov);
+      const ov = hit.pane.viewer.pageOv(hit.n);
+      if (ov) hit.pane.viewer.box(hit.r, 'hit' + (i === this.hitIdx ? ' cur' : ''), ov);
     });
+    for (const p of this.panes) {
+      if (!p.hits.length || !p.viewer.pages) continue;
+      const v = p.viewer, total = v.el.scrollHeight || 1;
+      const ticks = h('div', { class: 'hit-ticks' });
+      Object.assign(ticks.style, { top: v.el.offsetTop + 'px', height: v.el.clientHeight + 'px' });
+      p.hits.forEach(hit => {
+        const pg = v.pages[hit.n];
+        if (!pg) return;
+        const gi = this.hits.indexOf(hit);
+        const t = h('i', { class: gi === this.hitIdx ? 'cur' : '', title: `Página ${hit.n + 1}`, onclick: () => this.showHit(gi) });
+        t.style.top = ((pg.wrap.offsetTop + hit.r[1] * v.zoom) / total * 100) + '%';
+        ticks.append(t);
+      });
+      p.host.append(ticks);
+    }
   },
 };

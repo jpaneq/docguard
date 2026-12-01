@@ -812,3 +812,37 @@ body.dragging-sort, body.dragging-sort * { cursor: grabbing !important; user-sel
 .vault-note { font-size: 12px; color: var(--ok); background: var(--ok-bg); border-radius: 8px; padding: 6px 8px; }
 .vault-note .link { margin-left: 6px; }
 .tb-brand .tb-ver { font-size: 10.5px; opacity: .55; margin-left: 7px; font-weight: 400; letter-spacing: .02em; align-self: center; white-space: nowrap; }
+
+/* Búsqueda avanzada */
+.sopt-btn { padding: 4px 7px !important; display: inline-flex; align-items: center; }
+.sopt-btn.on { color: var(--accent); border-color: var(--accent); background: var(--panel2); }
+.sopt-pop { position: fixed; z-index: 95; width: 320px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 6px; }
+.sopt-h { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin-top: 4px; }
+.sopt-mode { display: flex; gap: 8px; align-items: flex-start; padding: 7px 8px; border-radius: 8px; border: 1px solid transparent; margin: 0; cursor: pointer; }
+.sopt-mode.on { background: var(--panel2); border-color: var(--accent); }
+.sopt-mode span { display: flex; flex-direction: column; }
+.sopt-mode small { color: var(--muted); }
+.lib-results mark { background: #ffe24a; color: #000; padding: 0 1px; border-radius: 2px; }
+
+/* Lector con varios PDF lado a lado */
+.reader-panes { flex: 1; min-height: 0; display: flex; gap: 3px; background: var(--line); }
+.reader-panes > .pane { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--canvas); position: relative; }
+.pane-head { display: flex; gap: 8px; align-items: center; padding: 4px 8px; background: var(--panel); border-bottom: 1px solid var(--line); font-size: 12px; }
+.pane-head b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pane-head .pane-x { padding: 0 6px; border: 0; background: none; }
+.reader-panes > .pane.active .pane-head { box-shadow: inset 0 -3px 0 var(--accent); }
+.reader-panes[data-n="1"] .pane-head { display: none; }
+.pane-hits { background: #ffe24a; color: #000; border-radius: 999px; padding: 1px 9px; font-weight: 700; white-space: nowrap; }
+.pane-hits:empty { display: none; }
+.pane-hits.none { background: var(--panel2); color: var(--muted); font-weight: 400; }
+.split-list { display: grid; gap: 8px; margin: 10px 0; max-height: 40vh; overflow: auto; }
+/* Resultados de la búsqueda bien a la vista */
+.bx.hit { background: rgba(255, 226, 0, .6); outline: 2px solid #f0a500; box-shadow: 0 0 0 3px rgba(255, 190, 0, .4); border-radius: 3px; mix-blend-mode: multiply; pointer-events: none; }
+.bx.hit.cur { background: rgba(255, 110, 0, .5); outline: 3px solid #ff5a00; box-shadow: 0 0 0 6px rgba(255, 90, 0, .4), 0 0 20px 6px rgba(255, 120, 0, .55); animation: hitpulse 1s ease-out 2; z-index: 6; mix-blend-mode: normal; }
+@keyframes hitpulse { 0% { transform: scale(1.35); } 100% { transform: scale(1); } }
+.hit-ticks { position: absolute; right: 3px; width: 9px; pointer-events: none; z-index: 8; }
+.hit-ticks i { position: absolute; left: 0; right: 0; height: 4px; background: #ffb300; border-radius: 2px; box-shadow: 0 0 0 1px rgba(0, 0, 0, .45); pointer-events: auto; cursor: pointer; }
+.hit-ticks i.cur { background: #ff5a00; height: 7px; margin-top: -1px; }
+.lib-page.hit { outline: 3px solid #f0a500; box-shadow: 0 0 0 3px rgba(255, 190, 0, .35); }
+.lib-page .hc { background: #ff9d00 !important; color: #000 !important; font-weight: 800; }
+.lib-doc .badge { background: #ffe24a !important; color: #000 !important; font-weight: 700; }

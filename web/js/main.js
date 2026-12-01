@@ -96,6 +96,7 @@ function init() {
   Sigs.load();
   Tabs.init();
   Access.init();
+  SearchOpts.init();
   Update.init();
   setTimeout(() => Recovery.check(), 1500);
   StatusIcons.notice();

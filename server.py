@@ -41,6 +41,7 @@ import recovery
 import scan
 import signing
 import status_icons
+import textsearch
 import tracking
 import wand
 
@@ -805,12 +806,12 @@ def op_search(req):
     d = get_doc(req)
     need_pdf(d)
     term = req["term"].strip()
-    low = term.lower()
+    opts = _search_opts(req)
     hits = []
     for n, page in enumerate(d.doc):
-        rs = page.search_for(term) + [r for r, w in d.ocr.get(n, []) if low in w.lower()]
-        if rs:
-            hits.append({"n": n, "rects": [editor.to_view(page, r) for r in rs]})
+        r = textsearch.search_page(page_words(d, n), term, to_view=lambda rect, pg=page: editor.to_view(pg, rect), **opts)
+        if r:
+            hits.append({"n": n, "rects": r["rects"]})
     return {"hits": hits}
 
 
@@ -950,11 +951,17 @@ def op_redact_preview(req):
     return {"info": DOCS[did].info(did), "rid": res["rid"]}
 
 
+def _search_opts(req):
+    """Opciones de búsqueda de la interfaz: modo (phrase / any / all) y palabra completa, mayúsculas, acentos."""
+    mode = req.get("mode") if req.get("mode") in textsearch.MODES else "phrase"
+    return dict(mode=mode, whole=bool(req.get("whole")), case=bool(req.get("case")), accents=bool(req.get("accents")))
+
+
 def op_search_many(req):
-    """Busca en varios documentos a la vez. Devuelve, por documento, las páginas con
-    coincidencias, sus recuadros y un fragmento de contexto."""
+    """Busca en varios documentos a la vez (frase exacta, alguna palabra o todas). Devuelve, por documento, las
+    páginas con coincidencias, sus recuadros y un fragmento de contexto (palabras halladas entre \\x01 y \\x02)."""
     term = req["term"].strip()
-    low = term.lower()
+    opts = _search_opts(req)
     out = []
     total = 0
     for did in req["ids"]:
@@ -963,14 +970,10 @@ def op_search_many(req):
             continue
         pages = []
         for n, page in enumerate(d.doc):
-            rects = page.search_for(term)
-            if not rects:
-                continue
-            text = " ".join(page.get_text().split())
-            i = text.lower().find(low)
-            snippet = ("…" if i > 50 else "") + text[max(0, i - 50):i + len(term) + 70] + "…" if i >= 0 else ""
-            pages.append({"n": n, "rects": [editor.to_view(page, r) for r in rects], "snippet": snippet})
-            total += len(rects)
+            r = textsearch.search_page(page_words(d, n), term, to_view=lambda rect, pg=page: editor.to_view(pg, rect), **opts)
+            if r:
+                pages.append(dict(r, n=n))
+                total += r["count"]
         out.append({"id": did, "pages": pages, "no_text": all(not p.get_text().strip() for p in d.doc)})
     return {"docs": out, "total": total}
 

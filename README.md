@@ -251,6 +251,8 @@ Cada módulo se puede trabajar por separado. El servidor expone cada función co
 
 - `v1.60`: vista flotante de coincidencias al pasar el ratón (opción recordada en `ui.hoverPreview`); carga paralela y por ruta de muchos archivos (`uploadMany`).
 
+- `v1.61`: todas las fuentes instaladas para texto nuevo (por grupos) y «Añadir fuente…» (`editor.add_user_font`, carpeta `fuentes/` de la configuración).
+
 ## Publicar una versión nueva
 1. Cambia `VERSION` en `core.py` (por ejemplo `1.18`).
 2. Crea la etiqueta igual y súbela: `git tag v1.18 && git push origin main --tags`.

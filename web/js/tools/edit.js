@@ -526,11 +526,30 @@ const Edit = {
 
   /* ---- barra de formato contextual ---- */
   fontSelect(value, auto = null) {
-    const s = h('select', { class: 'fsel' },
+    const groups = [];
+    for (const f of this.fonts) {
+      let g = groups.find(x => x.name === (f.group || ''));
+      if (!g) groups.push(g = { name: f.group || '', items: [] });
+      g.items.push(f);
+    }
+    const s = h('select', { class: 'fsel', title: 'Fuente' },
       auto ? h('option', { value: 'auto' }, auto) : null,
-      this.fonts.map(f => h('option', { value: f.key }, f.label)));
+      groups.map(g => g.name ? h('optgroup', { label: g.name }, g.items.map(f => h('option', { value: f.key }, f.label)))
+        : g.items.map(f => h('option', { value: f.key }, f.label))),
+      h('option', { value: '__add' }, '＋ Añadir fuente (.ttf / .otf)…'));
     s.value = value;
+    s.dataset.prev = value;
     return s;
+  },
+  /** Añade una fuente propia (por ejemplo Neo Tech Std, si tienes su archivo) y la deja elegida. */
+  async addFont() {
+    const [f] = await pickFiles('.ttf,.otf,font/ttf,font/otf');
+    if (!f) return null;
+    const r = await run('Añadiendo la fuente…', async () => api('fonts/add', { name: f.name, data: await fileToB64(f) }));
+    if (!r) return null;
+    this.fonts = r.fonts;
+    toast(`Fuente «${f.name}» añadida. Ya puedes elegirla en la lista (grupo «Tus fuentes»).`, 'ok', [], 5000);
+    return r.key;
   },
   textControls(o, onchange, { lists = false, auto = null } = {}) {
     const font = this.fontSelect(o.font, auto);
@@ -541,7 +560,14 @@ const Edit = {
         onclick: () => { o[key] = !o[key]; b.classList.toggle('on', o[key]); onchange(); } }, label);
       return b;
     };
-    font.onchange = () => { o.font = font.value; onchange(); };
+    font.onchange = async () => {
+      if (font.value === '__add') {
+        const key = await this.addFont();
+        if (!key) { font.value = font.dataset.prev; return; }
+        o.font = key; this.renderBar(); onchange(); return;
+      }
+      font.dataset.prev = font.value; o.font = font.value; onchange();
+    };
     size.onchange = () => { o.size = +size.value; onchange(); };
     color.onchange = () => { o.color = color.value; onchange(); };
     const parts = [font, size, color, tog(h('b', {}, 'B'), 'bold', 'Negrita'), tog(h('i', {}, 'I'), 'italic', 'Cursiva')];

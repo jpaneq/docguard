@@ -66,7 +66,23 @@ def norm_font(name):
     return name
 
 
+def user_font_dir():
+    """Carpeta de fuentes propias de DocGuard («Añadir fuente…»): para usar una fuente sin instalarla en el sistema."""
+    import core
+    d = os.path.join(core.config_dir(), "fuentes")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
 def font_dirs():
+    try:
+        own = [user_font_dir()]
+    except Exception:
+        own = []
+    return own + _system_font_dirs()
+
+
+def _system_font_dirs():
     if sys.platform == "win32":
         return [os.path.join(os.environ.get("WINDIR", "C:/Windows"), "Fonts"),
                 os.path.join(os.environ.get("LOCALAPPDATA", ""), "Microsoft", "Windows", "Fonts")]
@@ -98,15 +114,62 @@ COMMON_FAMILIES = ["Arial", "Helvetica", "Times New Roman", "Calibri", "Cambria"
                    "Georgia", "Tahoma", "Trebuchet MS", "Courier New", "Garamond", "Roboto", "Open Sans"]
 
 
+@lru_cache(maxsize=1)
+def _font_names():
+    """[(nombre visible, ruta)] de cada archivo de fuente (cada estilo por separado), ya ordenado."""
+    seen, out = set(), []
+    own = os.path.normcase(user_font_dir())
+    # primero las añadidas en DocGuard: si se llaman como una del sistema, se ofrece la tuya
+    for path in sorted(set(system_fonts().values()), key=lambda p: (not os.path.normcase(p).startswith(own), p)):
+        try:
+            name = fitz.Font(fontfile=path).name or os.path.splitext(os.path.basename(path))[0]
+        except Exception:
+            continue
+        name = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", name.replace("-", " ")).strip()  # «NeoTechStd-Bold» → «Neo Tech Std Bold»
+        if name.startswith(".") or os.path.basename(path).startswith("."):  # fuentes internas de macOS
+            continue
+        if name.lower() not in seen:
+            seen.add(name.lower())
+            out.append((name, path))
+    return sorted(out, key=lambda x: x[0].lower())
+
+
 def font_choices():
-    """Fuentes que se ofrecen al usuario para texto nuevo."""
-    out = [{"key": f"base:{k}", "label": v} for k, v in BASE_LABELS.items()]
+    """Fuentes que se ofrecen para texto nuevo: las estándar, las habituales, las que el usuario añadió a DocGuard y
+    todas las demás instaladas en el equipo (así una fuente instalada, como Neo Tech Std, se puede elegir)."""
+    out = [{"key": f"base:{k}", "label": v, "group": "Estándar"} for k, v in BASE_LABELS.items()]
     idx = system_fonts()
+    used = set()
     for fam in COMMON_FAMILIES:
         path = idx.get(norm_font(fam))
         if path:
-            out.append({"key": f"sys:{path}", "label": fam})
+            out.append({"key": f"sys:{path}", "label": fam, "group": "Habituales"})
+            used.add(path)
+    own = os.path.normcase(user_font_dir())
+    for name, path in _font_names():
+        if path in used:
+            continue
+        group = "Tus fuentes" if os.path.normcase(path).startswith(own) else "Fuentes del equipo"
+        out.append({"key": f"sys:{path}", "label": name, "group": group})
     return out
+
+
+def add_user_font(name, data):
+    """Guarda una fuente (.ttf/.otf) en la carpeta de DocGuard y la deja disponible. Devuelve su clave."""
+    ext = os.path.splitext(name)[1].lower()
+    if ext not in (".ttf", ".otf"):
+        raise ValueError("Solo se admiten fuentes .ttf u .otf.")
+    try:
+        fitz.Font(fontbuffer=data)
+    except Exception:
+        raise ValueError("El archivo no es una fuente válida.")
+    safe = re.sub(r"[^\w.\- ]", "_", os.path.basename(name))
+    path = os.path.join(user_font_dir(), safe)
+    with open(path, "wb") as f:
+        f.write(data)
+    system_fonts.cache_clear()
+    _font_names.cache_clear()
+    return f"sys:{path}"
 
 
 def _base14_for(flags, name, bold, italic):

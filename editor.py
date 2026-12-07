@@ -243,7 +243,8 @@ def resolve_font(doc, page, name, flags, text, choice="auto"):
             except Exception:
                 pass
     fname = "DG" + norm_font(name)[:20]
-    if embedded and "+" not in embedded[0] and _covers(embedded[2], text):
+    emb_n, emb_uni = font_info(embedded[1]) if embedded else (0, False)
+    if embedded and emb_uni and emb_n >= 200 and "+" not in embedded[0] and _covers(embedded[2], text):
         return {"fontname": fname, "fontbuffer": embedded[1]}, f"{name} (del PDF)"
     path = _system_match(name, bold, italic)
     if path:
@@ -252,7 +253,7 @@ def resolve_font(doc, page, name, flags, text, choice="auto"):
                 return {"fontname": fname + "s", "fontfile": path}, f"{os.path.basename(path)} (del sistema)"
         except Exception:
             pass
-    if embedded and _covers(embedded[2], text):
+    if embedded and emb_uni and _covers(embedded[2], text):
         return {"fontname": fname, "fontbuffer": embedded[1]}, f"{name} (del PDF, parcial)"
     base = _base14_for(flags, name, bold, italic)
     return {"fontname": base}, f"{base} (sustituta)"
@@ -415,14 +416,29 @@ def delete_spans(doc, pno, indices):
     _erase_spans(page, [all_spans[i] for i in sorted(set(indices))])
 
 
+def font_info(buf):
+    """(número de glifos, ¿tiene mapa Unicode?) de una fuente TrueType/OpenType; (0, False) si no se puede leer.
+    Las fuentes recortadas que incrustan Word o Quartz suelen traer solo un mapa antiguo (Mac Roman) cuyos códigos
+    siguen el orden de uso, no Unicode: el navegador, al escribir con ellas, pinta otras letras."""
+    try:
+        import io
+
+        from fontTools.ttLib import TTFont
+        f = TTFont(io.BytesIO(buf), lazy=True)
+        return f["maxp"].numGlyphs, any(t.isUnicode() for t in f["cmap"].tables)
+    except Exception:
+        return 0, False
+
+
 def font_data(doc, pno, rawfont):
-    """Bytes de la fuente incrustada (TTF/OTF) para mostrarla en el navegador."""
+    """Bytes de la fuente (TTF/OTF) para mostrar en el navegador el texto que se está editando. Se usa la incrustada
+    solo si es fiable (mapa Unicode); si no, la del sistema; y si tampoco hay, el navegador usa una parecida."""
     page = doc[pno]
     for xref, ext, _type, basefont, *_ in page.get_fonts(full=True):
         if basefont == rawfont or norm_font(basefont) == norm_font(rawfont):
             if ext in ("ttf", "otf"):
                 buf = doc.extract_font(xref)[3]
-                if buf:
+                if buf and font_info(buf)[1]:
                     return buf, ext
     path = _system_match(rawfont, False, False)
     if path:

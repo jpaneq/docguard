@@ -253,6 +253,8 @@ Cada módulo se puede trabajar por separado. El servidor expone cada función co
 
 - `v1.61`: todas las fuentes instaladas para texto nuevo (por grupos) y «Añadir fuente…» (`editor.add_user_font`, carpeta `fuentes/` de la configuración).
 
+- `v1.62`: editar texto en PDF con fuentes recortadas (Word/Quartz, solo mapa Mac Roman): `editor.font_info` exige mapa Unicode antes de usar la fuente incrustada en el navegador y al escribir (necesita `fonttools`).
+
 ## Publicar una versión nueva
 1. Cambia `VERSION` en `core.py` (por ejemplo `1.18`).
 2. Crea la etiqueta igual y súbela: `git tag v1.18 && git push origin main --tags`.
